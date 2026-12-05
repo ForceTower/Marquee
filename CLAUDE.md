@@ -298,6 +298,16 @@ Next:
     - A PGS display set, one PES per segment in MPEG-TS, is collected into one packet.
     - Seeking searches timestamps, then reads forward to the last keyframe at or before the
       target, widening the window from 1 s to 60 s until one turns up.
+  - **Chapters** (`IDemuxer.ReadChapters`):
+    - Matroska: the default edition's chapters, else the first edition that isn't hidden, as mpv
+      picks them. Chapters that are hidden, disabled, nested, or play another file's segment
+      (linked ordered chapters) are left out. Each takes its first title.
+    - The Chapters element is found before the first cluster, or through the SeekHead when a tool
+      wrote it at the end of the file.
+    - FFmpeg merges every edition into one list (and needs a ChapterUID), so ffprobe can list
+      more chapters than Marquee on a file with several editions.
+    - MP4: libavformat's chapters (the chapter track or Nero list). MPEG-TS has none; a disc's
+      chapters live in its playlists.
   - The Dolby Vision trigger is two attributes:
     - `MF_MT_VIDEO_RENDERER_EXTENSION_PROFILE` = `"dvhe.05"` or `"dvhe.08"` loads the Dolby Vision
       Extensions' video renderer effect. Its manifest registers only `dvhe.05`, `dvhe.08` and
@@ -499,6 +509,8 @@ spike/EngineSpike/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64/EngineSpike.
   - `--dv-info out.txt <video>` writes the Dolby Vision configuration, the first RPU (e.g. P7 FEL
     vs MEL) and how many of the first 500 frames carry an RPU, and exits. On a dual-layer M2TS
     that shows the enhancement layer's RPUs reaching the base layer.
+  - `--chapter-info out.txt <video>` writes the chapters Marquee's reader finds (MKV, MP4,
+    MPEG-TS) with their start, end and title, and exits.
   - `--display-info out.txt` writes each monitor's HDR state, mode, offered rates and the rate each
     common frame rate would get. It changes nothing.
   - `--display-test out.txt` switches the primary monitor for 23.976 fps and back, then HDR off and

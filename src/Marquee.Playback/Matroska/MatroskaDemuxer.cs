@@ -31,6 +31,7 @@ internal sealed class MatroskaDemuxer : IDemuxer
     private long _segmentEnd;
     private long _firstCluster = -1;
     private long _attachments = -1;
+    private long _chapters = -1;
     private long _timestampScale = 1_000_000;
     private long _clusterTimestamp;
     private bool _endOfFile;
@@ -270,6 +271,121 @@ internal sealed class MatroskaDemuxer : IDemuxer
         return files;
     }
 
+    private sealed record Edition(bool IsDefault, bool Hidden, List<MediaChapter> Chapters);
+
+    /// <summary>
+    /// The default edition's chapters (as mpv picks them), else the first edition shown, else the
+    /// first. Hidden and disabled chapters are left out, and so are those that play another file's
+    /// segment. Nested chapters (sub-chapters) are left out too, as FFmpeg leaves them out.
+    /// </summary>
+    public List<MediaChapter> ReadChapters()
+    {
+        lock (_gate)
+        {
+            if (_chapters < 0)
+            {
+                return [];
+            }
+
+            long position = _s.Position;
+            var editions = new List<Edition>();
+            try
+            {
+                _s.Position = _chapters;
+                if (!_s.TryReadHeader(out uint id, out long size) || id != Ids.Chapters)
+                {
+                    return [];
+                }
+
+                _s.ForEachChild(_s.Position + size, (child, childSize) =>
+                {
+                    if (child == Ids.EditionEntry)
+                    {
+                        editions.Add(ParseEdition(_s.Position + childSize));
+                    }
+                });
+            }
+            finally
+            {
+                _s.Position = position;
+            }
+
+            var edition = editions.FirstOrDefault(e => e.IsDefault) ?? editions.FirstOrDefault(e => !e.Hidden) ?? editions.FirstOrDefault();
+            var chapters = edition?.Chapters.OrderBy(c => c.Start).ToList() ?? [];
+            for (int i = 0; i < chapters.Count; i++)
+            {
+                if (chapters[i].End <= chapters[i].Start)
+                {
+                    var next = i + 1 < chapters.Count ? chapters[i + 1].Start : Duration;
+                    chapters[i] = chapters[i] with { End = next > chapters[i].Start ? next : chapters[i].Start };
+                }
+            }
+
+            return chapters;
+        }
+    }
+
+    private Edition ParseEdition(long end)
+    {
+        bool isDefault = false;
+        bool hidden = false;
+        var chapters = new List<MediaChapter>();
+        _s.ForEachChild(end, (id, size) =>
+        {
+            switch (id)
+            {
+                case Ids.EditionFlagDefault: isDefault = _s.ReadUInt(size) != 0; break;
+                case Ids.EditionFlagHidden: hidden = _s.ReadUInt(size) != 0; break;
+                case Ids.ChapterAtom:
+                    if (ParseChapter(_s.Position + size) is { } chapter)
+                    {
+                        chapters.Add(chapter);
+                    }
+
+                    break;
+            }
+        });
+        return new Edition(isDefault, hidden, chapters);
+    }
+
+    /// <summary>Null for a chapter that isn't shown. Its end is zero when the file leaves it out.</summary>
+    private MediaChapter? ParseChapter(long end)
+    {
+        long startNs = 0;
+        long endNs = 0;
+        bool shown = true;
+        bool otherSegment = false;
+        string? title = null;
+        _s.ForEachChild(end, (id, size) =>
+        {
+            switch (id)
+            {
+                case Ids.ChapterTimeStart: startNs = (long)_s.ReadUInt(size); break;
+                case Ids.ChapterTimeEnd: endNs = (long)_s.ReadUInt(size); break;
+                case Ids.ChapterFlagHidden: shown &= _s.ReadUInt(size) == 0; break;
+                case Ids.ChapterFlagEnabled: shown &= _s.ReadUInt(size) != 0; break;
+                case Ids.ChapterSegmentUuid: otherSegment = size > 0; break;
+                case Ids.ChapterDisplay: title ??= ChapterTitle(_s.Position + size); break;
+            }
+        });
+        return shown && !otherSegment
+            ? new MediaChapter(TimeSpan.FromTicks(startNs / 100), TimeSpan.FromTicks(endNs / 100), title)
+            : null;
+    }
+
+    private string? ChapterTitle(long end)
+    {
+        string? title = null;
+        _s.ForEachChild(end, (id, size) =>
+        {
+            if (id == Ids.ChapString)
+            {
+                title = _s.ReadString(size);
+            }
+        });
+        return string.IsNullOrWhiteSpace(title) ? null : title.Trim();
+    }
+
     /// <summary>
     /// Seeks to the cluster of the last cue at or before <paramref name="target"/> and returns its
     /// time. Cues are usually written for video only, so a track without its own (audio) uses the
@@ -347,16 +463,24 @@ internal sealed class MatroskaDemuxer : IDemuxer
             switch (id)
             {
                 case Ids.SeekHead:
-                    var (cues, attachments) = ParseSeekHead(end);
+                    var (cues, attachments, chapters) = ParseSeekHead(end);
                     cuesOffset ??= cues;
                     if (_attachments < 0 && attachments is long a)
                     {
                         _attachments = _segmentStart + a;
                     }
 
+                    if (_chapters < 0 && chapters is long c)
+                    {
+                        _chapters = _segmentStart + c;
+                    }
+
                     break;
                 case Ids.Attachments:
                     _attachments = elementStart;
+                    break;
+                case Ids.Chapters:
+                    _chapters = elementStart;
                     break;
                 case Ids.Info:
                     _s.ForEachChild(end, (child, childSize) =>
@@ -411,10 +535,11 @@ internal sealed class MatroskaDemuxer : IDemuxer
         _s.Position = _firstCluster;
     }
 
-    private (long? Cues, long? Attachments) ParseSeekHead(long end)
+    private (long? Cues, long? Attachments, long? Chapters) ParseSeekHead(long end)
     {
         long? cues = null;
         long? attachments = null;
+        long? chapters = null;
         _s.ForEachChild(end, (child, childSize) =>
         {
             if (child != Ids.Seek)
@@ -443,8 +568,12 @@ internal sealed class MatroskaDemuxer : IDemuxer
             {
                 attachments = position;
             }
+            else if (seekId == Ids.Chapters && position >= 0)
+            {
+                chapters = position;
+            }
         });
-        return (cues, attachments);
+        return (cues, attachments, chapters);
     }
 
     private MediaTrack ParseTrack(long end)

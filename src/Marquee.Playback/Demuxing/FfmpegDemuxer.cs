@@ -492,6 +492,25 @@ internal sealed unsafe class FfmpegDemuxer : IDemuxer
         }
     }
 
+    /// <summary>What libavformat read from the header: MP4's chapter track or Nero chapter list. MPEG-TS has none.</summary>
+    public List<MediaChapter> ReadChapters()
+    {
+        lock (_gate)
+        {
+            var chapters = new List<MediaChapter>();
+            for (int i = 0; i < _format->nb_chapters; i++)
+            {
+                AVChapter* chapter = _format->chapters[i];
+                long start = Math.Max(0, ffmpeg.av_rescale_q(chapter->start, chapter->time_base, TickBase) - _originTicks);
+                long end = Math.Max(start, ffmpeg.av_rescale_q(chapter->end, chapter->time_base, TickBase) - _originTicks);
+                string? title = Tag(chapter->metadata, "title");
+                chapters.Add(new MediaChapter(TimeSpan.FromTicks(start), TimeSpan.FromTicks(end), string.IsNullOrWhiteSpace(title) ? null : title.Trim()));
+            }
+
+            return chapters.OrderBy(c => c.Start).ToList();
+        }
+    }
+
     /// <summary>
     /// MPEG-TS has no index: libavformat finds a position by searching timestamps, from which
     /// reading goes forward to the last keyframe at or before the target. What's read on the way

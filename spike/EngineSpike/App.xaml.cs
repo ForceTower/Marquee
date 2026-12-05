@@ -49,6 +49,23 @@ public partial class App : Application
             return;
         }
 
+        if (options is { ChapterInfoOutput: { } chapterInfo, Path: { } chaptered })
+        {
+            string result;
+            try
+            {
+                result = DescribeChapters(chaptered);
+            }
+            catch (Exception ex)
+            {
+                result = $"failed: {ex.Message}";
+            }
+
+            File.WriteAllText(chapterInfo, result);
+            Exit();
+            return;
+        }
+
         if (options.DisplayInfoOutput is { } displayInfo)
         {
             string result;
@@ -101,6 +118,15 @@ public partial class App : Application
 
         _window = new MainWindow(options);
         _window.Activate();
+    }
+
+    private static string DescribeChapters(string path)
+    {
+        using var demuxer = Demuxer.Open(path, 64 * 1024);
+        var chapters = demuxer.ReadChapters();
+        const string clock = @"hh\:mm\:ss\.fff";
+        var lines = chapters.Select((c, i) => $"{i + 1,3}  {c.Start.ToString(clock)} - {c.End.ToString(clock)}  {c.Title ?? "(no title)"}");
+        return $"{demuxer.Container}, {demuxer.Duration.ToString(clock)}, {chapters.Count} chapters\n" + string.Join("\n", lines) + "\n";
     }
 
     /// <summary>Switches the primary monitor for 23.976 fps and back, then HDR off and on, reading the state after each step.</summary>

@@ -75,6 +75,9 @@ internal sealed record MediaPacket(int Track, long TimeTicks, long DurationTicks
     }
 }
 
+/// <summary>A chapter in media time. <see cref="Title"/> is null when the file doesn't name it.</summary>
+internal sealed record MediaChapter(TimeSpan Start, TimeSpan End, string? Title);
+
 /// <summary>
 /// Reads a file's packets track by track for Media Foundation and the players beside it (TrueHD
 /// Atmos, subtitles). Times are media time from the start of the file. Thread-safe: Media
@@ -118,6 +121,9 @@ internal interface IDemuxer : IDisposable
     /// of order rewinds to the start afterwards.
     /// </summary>
     List<MediaPacket> FirstPackets(int track, int count);
+
+    /// <summary>The file's chapters in time order, or none. Doesn't disturb reading.</summary>
+    List<MediaChapter> ReadChapters();
 
     /// <summary>
     /// Positions reading at the last point at or before <paramref name="target"/> where

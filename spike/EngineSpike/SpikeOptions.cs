@@ -34,6 +34,9 @@ public sealed record SpikeOptions(Engine? Engine, string? Path, bool Mute, int? 
     /// <summary>DV info mode: write the file's Dolby Vision configuration and first RPU to this path and exit.</summary>
     public string? DvInfoOutput { get; init; }
 
+    /// <summary>Chapter info mode: write the chapters Marquee's reader finds in the file to this path and exit.</summary>
+    public string? ChapterInfoOutput { get; init; }
+
     /// <summary>Display info mode: write each monitor's HDR state, mode, offered rates and frame-rate picks to this path and exit.</summary>
     public string? DisplayInfoOutput { get; init; }
 
@@ -74,6 +77,7 @@ public sealed record SpikeOptions(Engine? Engine, string? Path, bool Mute, int? 
         string? bed = null;
         bool trueHdAtmos = false;
         string? dvInfoOutput = null;
+        string? chapterInfoOutput = null;
         string? subtitleTestFolder = null;
         string? displayInfoOutput = null;
         string? displayTestOutput = null;
@@ -133,6 +137,9 @@ public sealed record SpikeOptions(Engine? Engine, string? Path, bool Mute, int? 
                 case "--dv-info" when i + 1 < args.Length:
                     dvInfoOutput = args[++i];
                     break;
+                case "--chapter-info" when i + 1 < args.Length:
+                    chapterInfoOutput = args[++i];
+                    break;
                 case "--display-info" when i + 1 < args.Length:
                     displayInfoOutput = args[++i];
                     break;
@@ -181,6 +188,7 @@ public sealed record SpikeOptions(Engine? Engine, string? Path, bool Mute, int? 
             Bed = bed,
             TrueHdAtmos = trueHdAtmos,
             DvInfoOutput = dvInfoOutput,
+            ChapterInfoOutput = chapterInfoOutput,
             DisplayInfoOutput = displayInfoOutput,
             DisplayTestOutput = displayTestOutput,
             SetHdr = setHdr,
