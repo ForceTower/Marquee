@@ -37,6 +37,7 @@ internal sealed class MediaFoundationEngine : IPlayerEngine
     private List<(int? MfIndex, int? TrackNumber, TrackOption Option, string? CodecId)> _audio = [];
     private List<SubtitleChoice> _subtitleChoices = [];
     private readonly List<string> _subtitleFiles = [];
+    private IReadOnlyList<Chapter> _chapters = [];
     private PlaybackRequest? _request;
     private MediaPlaybackItem? _item;
     private MediaSource? _source;
@@ -95,7 +96,7 @@ internal sealed class MediaFoundationEngine : IPlayerEngine
     public IReadOnlyList<TrackOption> SubtitleTracks => _subtitleChoices.Select(s => s.Option).ToList();
     public int? SelectedAudio { get; private set; }
     public int? SelectedSubtitle { get; private set; }
-    public IReadOnlyList<Chapter> Chapters => [];
+    public IReadOnlyList<Chapter> Chapters => _chapters;
 
     /// <summary>Raised on the subtitle thread with what to draw over the video; the handler must release each frame.</summary>
     public event Action<SubtitleFrame>? SubtitlesRendered;
@@ -183,12 +184,14 @@ internal sealed class MediaFoundationEngine : IPlayerEngine
         _opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         string location = request.Location;
 
-        // Windows' MP4 source doesn't hand over subtitle tracks, so list them through libavformat
-        // while Media Foundation opens the file.
-        Task<IReadOnlyList<MediaTrack>>? mp4Tracks = !DemuxerMediaSource.Handles(location) && SubtitleOpener.CanReadEmbedded(location)
-            ? Task.Run(() => ListTracks(location))
-            : null;
+        // Windows' MP4 source doesn't hand over subtitle tracks or chapters, so read them through
+        // libavformat while Media Foundation opens the file.
+        Task<(IReadOnlyList<MediaTrack> Tracks, IReadOnlyList<Chapter> Chapters)>? mp4Header =
+            !DemuxerMediaSource.Handles(location) && SubtitleOpener.CanReadEmbedded(location)
+                ? Task.Run(() => ReadHeader(location))
+                : null;
         _subtitleChoices = [];
+        _chapters = [];
         await MatchAudioDeviceAsync();
 
         IReadOnlyList<MediaTrack> subtitleTracks = [];
@@ -196,6 +199,7 @@ internal sealed class MediaFoundationEngine : IPlayerEngine
         {
             bool windowsDts = StoreCodecRuntime.Loaded && StoreCodecRuntime.HasDtsDecoder;
             var demuxer = await Task.Run(() => Demuxer.Open(location));
+            _chapters = await Task.Run(() => ReadChapters(demuxer));
             var tracks = demuxer.Tracks.Where(t => t.Kind == TrackKind.Audio).ToList();
             subtitleTracks = demuxer.Tracks.Where(t => t.Kind == TrackKind.Subtitle).ToList();
 
@@ -251,30 +255,53 @@ internal sealed class MediaFoundationEngine : IPlayerEngine
         _item.AudioTracksChanged += (_, _) => _dispatcher.TryEnqueue(() => Log.Guard("MF audio tracks", MapAudioTracks));
         _player.Source = _item;
         await _opened.Task;
-        if (mp4Tracks is not null)
+        if (mp4Header is not null)
         {
-            var tracks = await mp4Tracks;
+            var (tracks, chapters) = await mp4Header;
             subtitleTracks = tracks.Where(t => t.Kind == TrackKind.Subtitle).ToList();
             _videoTrack = tracks.FirstOrDefault(t => t.Kind == TrackKind.Video);
+            _chapters = chapters;
         }
 
         _subtitleChoices = SubtitleChoices(request, subtitleTracks);
         SelectSubtitle(request.Subtitle);
     }
 
-    /// <summary>A file's tracks as libavformat lists them, or none if it can't be read (the subtitles are then mpv's to show).</summary>
-    private static IReadOnlyList<MediaTrack> ListTracks(string location)
+    /// <summary>
+    /// A file's tracks and chapters as libavformat lists them, or none if it can't be read (the
+    /// subtitles are then mpv's to show).
+    /// </summary>
+    private static (IReadOnlyList<MediaTrack> Tracks, IReadOnlyList<Chapter> Chapters) ReadHeader(string location)
     {
         try
         {
             var stopwatch = System.Diagnostics.Stopwatch.StartNew();
             using var demuxer = Demuxer.Open(location, 16 * 1024);
-            Log.Info($"{demuxer.Container} tracks listed through libavformat in {stopwatch.ElapsedMilliseconds} ms");
-            return demuxer.Tracks;
+            var chapters = ReadChapters(demuxer);
+            Log.Info($"{demuxer.Container} tracks and chapters listed through libavformat in {stopwatch.ElapsedMilliseconds} ms");
+            return (demuxer.Tracks, chapters);
         }
         catch (Exception ex)
         {
             Log.Error($"Couldn't list the subtitle tracks of {location}", ex);
+            return ([], []);
+        }
+    }
+
+    /// <summary>The file's own chapters. A file whose chapters can't be read plays without them.</summary>
+    private static IReadOnlyList<Chapter> ReadChapters(IDemuxer demuxer)
+    {
+        try
+        {
+            var chapters = demuxer.ReadChapters()
+                .Select(c => new Chapter((long)c.Start.TotalMilliseconds, (long)c.End.TotalMilliseconds, c.Title, null))
+                .ToList();
+            Log.Info($"{demuxer.Container} reader: {chapters.Count} chapters");
+            return chapters;
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Couldn't read the file's chapters", ex);
             return [];
         }
     }

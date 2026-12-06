@@ -43,7 +43,7 @@ Infuse-level quality on Windows:
 - Parked for later: volume stabilization / night mode (mpv audio filters; range compression in the
   Dolby decoder for Media Foundation).
 
-## Status (2026-11-03)
+## Status (2026-12-06)
 
 The real app (`src/Marquee`) exists: Plex PIN sign-in and sync, local folders with TMDB matching, a
 SQLite library, the Home / Movies / TV / detail / Sources / Settings screens, and the player on both
@@ -107,10 +107,19 @@ engines. `spike/EngineSpike` remains the engine test harness. Engine work proven
   on Plex's BIF thumbnails, which a server has only if it's set to generate them. They're
   tone-mapped to SDR, and Dolby Vision profile 5 is reshaped through its RPU. Checked by rendering on DV P5, P7 MEL, P8 MKV and MP4, a UHD M2TS, and SDR H.264, AV1,
   VC-1, MPEG-2 and VP9; confirmed by the user in the app.
+- **Chapters from the file in the Media Foundation engine** (2026-12-06), as mpv already had them:
+  - Marquee's MKV reader reads Matroska chapters, and MP4's come through libavformat.
+  - Local files now have chapters in Media Foundation, and so do Plex items whose chapters Plex
+    stores without names.
+  - Checked against ffprobe on six UHD remux and WEB-DL MKVs, and on synthetic files: several
+    editions, chapters at the end of the file, and MP4.
+  - Checked in the app over Plex direct play:
+    - A DV P7 remux read 17 chapters before its first frame, matching Plex's.
+    - An MP4 WEB-DL's tracks and chapters were listed in 190 ms, with its subtitles still shown.
 
 Next:
 
-1. Matroska chapters in the MKV reader (chapters currently come from Plex or mpv).
+1. Fall back to mpv when Media Foundation can't open or play a file (today it shows the error).
 
 ## The app (`src/Marquee`)
 
@@ -146,6 +155,12 @@ Next:
   scrobbles at 90 % or the final credits, shows skip-intro/credits from markers and counts down
   to the next episode. The user's star rating (`RatingControl`, Plex's 0–10 `userRating`) syncs
   through `/:/rate`; local items keep theirs across rescans.
+- **Chapters:** both engines read the file's own: mpv's chapter list, or in Media Foundation
+  `IDemuxer.ReadChapters` (the playback demuxer for MKV and MPEG-TS, the libavformat header read for
+  MP4).
+  - A Plex item whose chapters Plex names keeps Plex's list.
+  - Otherwise the file's chapters are used, each with Plex's thumbnail at the same index.
+  - A file whose chapters can't be read plays without them.
 - **Seek previews** (`Player/SeekPreviews`, the card in `PlayerControls`): while the pointer skims a
   seek bar (or drags its thumb), a card above it shows the picture, the time and the chapter.
   - `SeekPreviews` opens a `FrameThumbnailer` on a thread of its own once the engine has opened
