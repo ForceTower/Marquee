@@ -253,7 +253,7 @@ internal static class MediaLabels
             return "DTS:X";
         }
 
-        return audio.Count == 0 ? null : Codec(audio[0].Codec, audio[0].Profile) + Channels(audio[0].Channels);
+        return audio.MaxBy(a => a.Channels ?? 0) is { } best ? Codec(best.Codec, best.Profile) + Channels(best.Channels) : null;
     }
 
     public static string Resolution(string? plexResolution, int? height = null) =>

@@ -137,7 +137,28 @@ public sealed partial class ShowDetailPage : Page
             ? "All watched"
             : $"{watched} of {episodes.Count} watched";
         SeasonWatchedItem.Text = watched == episodes.Count && episodes.Count > 0 ? $"Mark {season.Title} as unwatched" : $"Mark {season.Title} as watched";
-        EpisodeList.ItemsSource = episodes.Select(e => (UIElement)new EpisodeRow { Item = e, IsNextUp = e.Id == _nextUp?.Id }).ToList();
+        var rows = episodes.Select(e => new EpisodeRow { Item = e, IsNextUp = e.Id == _nextUp?.Id }).ToList();
+        EpisodeList.ItemsSource = rows.Cast<UIElement>().ToList();
+        _ = FillDetailsAsync(season.Id, rows);
+    }
+
+    /// <summary>The listing lacks Dolby Vision, HDR and Atmos; the episodes' details have them.</summary>
+    private static async Task FillDetailsAsync(string seasonId, List<EpisodeRow> rows)
+    {
+        var saved = (await DetailsLoader.LoadManyAsync(rows.Select(r => r.Item!))).ToHashSet();
+        if (saved.Count == 0)
+        {
+            return;
+        }
+
+        var fresh = App.Services.Db.GetChildren(seasonId).ToDictionary(e => e.Id);
+        foreach (var row in rows)
+        {
+            if (saved.Contains(row.Item!.Id) && fresh.TryGetValue(row.Item.Id, out var item))
+            {
+                row.Item = item;
+            }
+        }
     }
 
     private void SeasonBox_SelectionChanged(object sender, SelectionChangedEventArgs e)

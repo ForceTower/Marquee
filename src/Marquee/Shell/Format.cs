@@ -59,6 +59,15 @@ internal static class Format
         };
     }
 
+    /// <summary>
+    /// The audio next to a poster badge: Atmos or DTS:X once the streams are known, otherwise the
+    /// codec and channels Plex's listing gives ("DD+ 5.1", "AAC Stereo").
+    /// </summary>
+    public static string AudioBadge(MediaItem item) =>
+        item.Audio ?? (item.Versions.FirstOrDefault() is { AudioCodec: { } codec } version
+            ? MediaLabels.Codec(codec) + MediaLabels.Channels(version.AudioChannels)
+            : "");
+
     /// <summary>"4K", "Dolby Vision", "Atmos" — the quality badges on heroes and detail pages.</summary>
     public static List<string> QualityBadges(MediaItem item, ItemDetails? details = null)
     {

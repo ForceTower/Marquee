@@ -53,7 +53,8 @@ public sealed partial class EpisodeRow : UserControl
         MetaText.Text = Format.Join(
             Format.Duration(item.DurationMs),
             Format.ShortDate(item.Released),
-            Format.PosterBadge(item) is { Length: > 0 } badge ? badge : null,
+            Format.PosterBadge(item),
+            Format.AudioBadge(item),
             item.InProgress ? Format.TimeLeft(item) : null);
 
         WatchedMark.Visibility = item.IsWatched ? Visibility.Visible : Visibility.Collapsed;
