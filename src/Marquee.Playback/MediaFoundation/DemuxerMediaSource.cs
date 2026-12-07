@@ -121,7 +121,7 @@ internal sealed class DemuxerMediaSource
             _demuxer.Expose(track.Number, active: false);
             if (!_decoders.ContainsKey(track.Number))
             {
-                string decoder = _splitLaces.Contains(track.Number) ? " (DTS Sound Unbound decoder)" : "";
+                string decoder = track.CodecId.StartsWith("A_DTS", StringComparison.Ordinal) ? " (DTS Sound Unbound decoder)" : "";
                 Description.Add($"audio #{track.Number} [{track.DisplayLanguage}] {track.CodecId} {track.Channels}ch '{label}' → Media Foundation{decoder}");
             }
         }
@@ -300,8 +300,12 @@ internal sealed class DemuxerMediaSource
             case "A_AC3":
                 return new AudioEncodingProperties { Subtype = MediaEncodingSubtypes.Ac3, SampleRate = rate, ChannelCount = channels };
             case "A_AAC" when track.CodecPrivate is { } config:
+                // Windows' AAC decoder wants HEAACWAVEINFO's fields after its WAVEFORMATEX (payload type,
+                // profile, struct type, reserved: 12 bytes, all zero for raw AAC) before the AudioSpecificConfig.
+                // Raw AAC has no sync words, so it decodes only the first of several laced frames.
+                _splitLaces.Add(track.Number);
                 var aac = AudioEncodingProperties.CreateAac(rate, channels, 0);
-                aac.SetFormatUserData(config);
+                aac.SetFormatUserData([.. new byte[12], .. config]);
                 return aac;
             case "A_AAC":
                 return AudioEncodingProperties.CreateAacAdts(rate, channels, 0);
@@ -435,18 +439,7 @@ internal sealed class DemuxerMediaSource
                 return;
             }
 
-            int count;
-            lock (_sampleCounts)
-            {
-                count = _sampleCounts[track.Number] = _sampleCounts.GetValueOrDefault(track.Number) + 1;
-            }
-
-            if (count == 1 || count % 500 == 0)
-            {
-                Trace?.Invoke($"track {track.Number}: sample {count} @ {TimeSpan.FromTicks(packet.TimeTicks):hh\\:mm\\:ss\\.fff}" +
-                              $"{(packet.KeyFrame ? " key" : "")}, {packet.Data.Length} B, thread {Environment.CurrentManagedThreadId}");
-            }
-
+            TraceSample(track, packet.TimeTicks, packet.KeyFrame, packet.Data.Length);
             byte[] data = track == _video ? _converter.ToAnnexB(packet.Data, packet.KeyFrame) : packet.Data;
             var sample = MediaStreamSample.CreateFromBuffer(data.AsBuffer(), TimeSpan.FromTicks(packet.TimeTicks));
             sample.KeyFrame = packet.KeyFrame;
@@ -559,6 +552,7 @@ internal sealed class DemuxerMediaSource
         }
 
         var (ticks, duration, data) = next;
+        TraceSample(track, ticks, true, data.Length);
         var sample = MediaStreamSample.CreateFromBuffer(data.AsBuffer(), TimeSpan.FromTicks(ticks));
         sample.KeyFrame = true;
         if (duration > 0)
@@ -568,6 +562,21 @@ internal sealed class DemuxerMediaSource
 
         _lastAudioTicks = ticks;
         args.Request.Sample = sample;
+    }
+
+    private void TraceSample(MediaTrack track, long ticks, bool keyFrame, int bytes)
+    {
+        int count;
+        lock (_sampleCounts)
+        {
+            count = _sampleCounts[track.Number] = _sampleCounts.GetValueOrDefault(track.Number) + 1;
+        }
+
+        if (count == 1 || count % 500 == 0)
+        {
+            Trace?.Invoke($"track {track.Number}: sample {count} @ {TimeSpan.FromTicks(ticks):hh\\:mm\\:ss\\.fff}" +
+                          $"{(keyFrame ? " key" : "")}, {bytes} B, thread {Environment.CurrentManagedThreadId}");
+        }
     }
 
     private static double RmsDb(byte[] pcm)

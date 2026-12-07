@@ -59,8 +59,9 @@ internal sealed class MediaTrack
 }
 
 /// <summary>
-/// One block's payload. Laced frames are concatenated in <see cref="Data"/>, which Windows' decoders
-/// accept; <see cref="FrameSizes"/> keeps the boundaries for decoders that take one frame at a time.
+/// One block's payload. Laced frames are concatenated in <see cref="Data"/>, which Windows' Dolby
+/// decoders accept; <see cref="FrameSizes"/> keeps the boundaries for decoders that take one frame at
+/// a time (DTS, raw AAC, FFmpeg).
 /// </summary>
 internal sealed record MediaPacket(int Track, long TimeTicks, long DurationTicks, bool KeyFrame, byte[] Data, int[] FrameSizes)
 {

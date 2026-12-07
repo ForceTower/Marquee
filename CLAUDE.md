@@ -342,7 +342,7 @@ Next:
     - `--dv-info out.txt <video>` reports a file's first RPU, e.g. `7 FEL`, and how many of the
       first 500 frames carry one.
   - Audio: DD+, AC-3 and AAC pass through compressed, so Windows' Dolby decoder decodes them with
-    objects intact.
+    objects intact. Laced AAC frames are handed over one at a time, as DTS's are.
   - **DTS** goes to DTS's own decoder when the user has **DTS Sound Unbound**. Its package
     registers `DTSXDecoder`, a Media Foundation audio decoder for DTS, DTS-HD and DTS:X whose
     outputs include `MFAudioFormat_Float_SpatialObjects`, so DTS:X objects can reach Windows
@@ -570,9 +570,13 @@ the media server's address, audio endpoint names. What the code assumes about an
 - `MediaPlaybackItem(source, startTime)` trims the item: positions become relative and nothing
   before the start is reachable. Seek after `MediaOpened` instead.
 - `AudioEncodingProperties.IsSpatial` is false even for Atmos tracks, so it's useless as a check.
-- Matroska blocks can lace several audio frames; some DTS-HD MA tracks have 8 per block. Windows' decoders
-  accept the frames concatenated, but FFmpeg's DTS decoder decodes only the first frame of a
+- Matroska blocks can lace several audio frames; some DTS-HD MA tracks have 8 per block, and
+  mkvmerge's AAC about 6. Windows' Dolby decoders accept the frames concatenated, but FFmpeg's DTS
+  decoder and Windows' AAC decoder (raw AAC has no sync words) decode only the first frame of a
   buffer. Feed laced frames one at a time (`MediaPacket.Frames()`), or playback races ahead.
+- Windows' AAC decoder rejects an `MFAudioFormat_AAC` type whose `MF_MT_USER_DATA` is just the
+  AudioSpecificConfig: it wants the 12 bytes of `HEAACWAVEINFO` after its `WAVEFORMATEX` first
+  (`mmreg.h`). The player then drops the audio stream without an error and plays the video silent.
 - A TrueHD block is a single 40-sample access unit. Batch the decoded PCM into ~40 ms samples
   instead of handing Media Foundation over a thousand samples a second.
 - After a seek, `MediaPlaybackSession` misleads an external audio clock in two ways:
