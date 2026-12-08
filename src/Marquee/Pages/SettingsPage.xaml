@@ -35,7 +35,7 @@
             <StackPanel x:Name="PlaybackPanel" Spacing="8">
                 <TextBlock Text="Video" Style="{StaticResource GroupTitleTextStyle}" Margin="0,0,0,4" />
                 <controls:SettingsCard Glyph="&#xE7F4;" Header="Playback engine"
-                                       Description="Automatic uses Media Foundation when it adds something: real Dolby Vision, Atmos objects or DTS:X. Everything else plays through mpv, as do subtitle tracks inside MP4 files.">
+                                       Description="Automatic uses Media Foundation when it adds something: real Dolby Vision, Atmos objects, DTS:X, or surround as Spatial Sound speakers. Everything else plays through mpv, as do subtitle tracks inside MP4 files.">
                     <ComboBox x:Name="EngineBox" Style="{StaticResource SettingsComboBoxStyle}" SelectionChanged="Setting_Changed">
                         <ComboBoxItem Content="Automatic" Tag="Automatic" />
                         <ComboBoxItem Content="Always mpv" Tag="Mpv" />
@@ -97,6 +97,10 @@
                 <controls:SettingsCard Glyph="&#xE7F5;" Header="TrueHD Atmos as objects"
                                        Description="Decodes TrueHD's Atmos object layer and renders each object through Windows Spatial Sound, for real height with Dolby Atmos for Headphones. Off, TrueHD plays as its 7.1 bed.">
                     <ToggleSwitch x:Name="ObjectsSwitch" Style="{StaticResource SettingsToggleSwitchStyle}" Toggled="Setting_Changed" />
+                </controls:SettingsCard>
+                <controls:SettingsCard Glyph="&#xE7F6;" Header="Surround as Spatial Sound speakers"
+                                       Description="When the output takes only stereo but has Spatial Sound on (Dolby Atmos for Headphones, Windows Sonic), plays 5.1 and 7.1 as a speaker for each channel instead of a stereo mix. Atmos keeps its objects. Media Foundation plays these files.">
+                    <ToggleSwitch x:Name="SurroundSwitch" Style="{StaticResource SettingsToggleSwitchStyle}" Toggled="Setting_Changed" />
                 </controls:SettingsCard>
                 <controls:SettingsCard Glyph="&#xE916;" Header="Atmos lip-sync" Description="Default audio offset for TrueHD Atmos objects, in milliseconds. [ and ] adjust it during playback.">
                     <NumberBox x:Name="LipSyncBox" SpinButtonPlacementMode="Inline" SmallChange="10" LargeChange="50" MinWidth="160" ValueChanged="LipSync_ValueChanged" />

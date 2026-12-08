@@ -56,6 +56,9 @@ internal interface IPlayerEngine : IDisposable
     /// <summary>Audio delay in ms; positive delays audio. Engines that can't shift audio ignore it.</summary>
     int AudioDelayMs { get; set; }
 
+    /// <summary>Whether <see cref="AudioDelayMs"/> has an effect on what's playing.</summary>
+    bool CanShiftAudio { get; }
+
     bool CanShowSubtitles { get; }
 
     /// <summary>Whether this engine can show that subtitle track (false means it plays through mpv).</summary>

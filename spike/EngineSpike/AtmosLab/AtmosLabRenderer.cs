@@ -102,7 +102,7 @@ internal sealed class AtmosLabRenderer : IDisposable
             using var wake = new AutoResetEvent(false);
             var dynamicElements = Elements.Where(e => e.StaticType == AudioObjectType.None).ToArray();
             AudioObjectType mask = BedTypes.Aggregate(AudioObjectType.None, (m, t) => m | t);
-            stream = SpatialAudioNative.OpenDefaultEndpoint(mask, (uint)dynamicElements.Length, wake.SafeWaitHandle.DangerousGetHandle());
+            stream = SpatialAudioNative.OpenEndpoint(null, mask, (uint)dynamicElements.Length, wake.SafeWaitHandle.DangerousGetHandle());
             Info = $"{stream.DeviceId} · objects {stream.SampleRate} Hz {stream.BitsPerSample}-bit · " +
                    $"{stream.FramesPerBuffer} frames/buffer · up to {stream.MaxDynamicObjects} dynamic objects";
             if (stream.SampleRate != SampleRate)

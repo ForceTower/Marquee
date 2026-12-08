@@ -36,6 +36,7 @@ public sealed partial class SettingsPage : Page
         Select(DynamicRangeBox, S.MatchDynamicRange.ToString());
         FrameRateSwitch.IsOn = S.MatchFrameRate;
         ObjectsSwitch.IsOn = S.TrueHdAtmosObjects;
+        SurroundSwitch.IsOn = S.SurroundInSpatialSound;
         ExclusiveSwitch.IsOn = S.ExclusiveAudio;
         LipSyncBox.Value = S.AtmosLipSyncMs;
         Select(AutoNextBox, S.AutoPlayNextSeconds.ToString(CultureInfo.InvariantCulture));
@@ -101,6 +102,7 @@ public sealed partial class SettingsPage : Page
             s.MatchFrameRate = FrameRateSwitch.IsOn;
             s.AudioDevice = TagOf(DeviceBox) is { Length: > 0 } device ? device : null;
             s.TrueHdAtmosObjects = ObjectsSwitch.IsOn;
+            s.SurroundInSpatialSound = SurroundSwitch.IsOn;
             s.ExclusiveAudio = ExclusiveSwitch.IsOn;
             s.AutoPlayNextSeconds = int.Parse(TagOf(AutoNextBox) ?? "10", CultureInfo.InvariantCulture);
             s.AtEpisodeEnd = Enum.Parse<EpisodeEndAction>(TagOf(EpisodeEndBox) ?? nameof(EpisodeEndAction.PlayNext));

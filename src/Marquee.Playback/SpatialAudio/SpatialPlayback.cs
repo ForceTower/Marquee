@@ -4,7 +4,7 @@ using Marquee.Playback.MediaFoundation;
 
 namespace Marquee.Playback.SpatialAudio;
 
-/// <summary>Decodes an object-audio track one access unit at a time.</summary>
+/// <summary>Decodes an audio track for Spatial Sound one access unit (or frame) at a time.</summary>
 internal interface IAtmosDecoder : IDisposable
 {
     /// <summary>Returns the audio the access unit completes, or null (e.g. before the first sync after a reset).</summary>
@@ -15,8 +15,10 @@ internal interface IAtmosDecoder : IDisposable
 }
 
 /// <summary>
-/// Plays a TrueHD Atmos track alongside video that Media Foundation renders on its own. A decode
-/// thread reads the track through its own demuxer into an <see cref="AtmosStream"/>, and
+/// Plays an audio track through Windows Spatial Sound alongside video that Media Foundation renders
+/// on its own: TrueHD Atmos as objects (<see cref="TrueHdAtmosDecoder"/>), or channel-based audio
+/// as one static object per speaker (<see cref="ChannelBedDecoder"/>). A decode thread reads the
+/// track through its own demuxer into an <see cref="AtmosStream"/>, and
 /// <see cref="SpatialAtmosOutput"/> renders it locked to the video's <see cref="PresentationClock"/>.
 ///
 /// TrueHD can only start decoding at a major sync (up to ~107 ms apart) and object positions arrive
@@ -24,7 +26,7 @@ internal interface IAtmosDecoder : IDisposable
 /// start point is skipped by the output's resync. <see cref="WaitUntilReadyAsync"/> lets the video
 /// start wait until audio covering the start point has been decoded.
 /// </summary>
-internal sealed class AtmosPlayback : IDisposable
+internal sealed class SpatialPlayback : IDisposable
 {
     private const double DecodeAheadSeconds = 0.5;
     private static readonly TimeSpan PreRoll = TimeSpan.FromMilliseconds(250);
@@ -54,16 +56,17 @@ internal sealed class AtmosPlayback : IDisposable
     /// The video's clock. Its owner feeds it the video's seeks and state; wire its
     /// <see cref="PresentationClock.OnSeeked"/> before this instance's <see cref="OnSeeked"/>.
     /// </param>
-    public AtmosPlayback(string path, int track, IAtmosDecoder decoder, PresentationClock clock)
+    /// <param name="deviceName">The output to play on, by name; null (or not found) is Windows' default.</param>
+    public SpatialPlayback(string path, int track, IAtmosDecoder decoder, PresentationClock clock, string? deviceName = null)
     {
         _demuxer = Demuxer.Open(path, 64 * 1024);
         _demuxer.Expose(track, active: true);
         _track = track;
         _decoder = decoder;
-        _output = new SpatialAtmosOutput(_stream, clock.Now);
+        _output = new SpatialAtmosOutput(_stream, clock.Now, deviceName);
         _output.Failed += message => Failed?.Invoke(message);
         _output.Trace += message => Trace?.Invoke(message);
-        _thread = new Thread(DecodeLoop) { IsBackground = true, Name = "Atmos decode" };
+        _thread = new Thread(DecodeLoop) { IsBackground = true, Name = "Spatial audio decode" };
         _thread.Start();
     }
 

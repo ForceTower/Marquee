@@ -49,6 +49,12 @@ public sealed class AppSettings
     public EngineMode Engine { get; set; } = EngineMode.Automatic;
     public bool DolbyVision { get; set; } = true;
     public bool TrueHdAtmosObjects { get; set; } = true;
+
+    /// <summary>
+    /// Play 5.1 and 7.1 tracks as Spatial Sound speakers when the output has Spatial Sound on but
+    /// would mix them down to stereo (a headset with Dolby Atmos for Headphones, say).
+    /// </summary>
+    public bool SurroundInSpatialSound { get; set; } = true;
     public string HardwareDecoding { get; set; } = "auto-safe";
     public string ToneMapping { get; set; } = "auto";
     public bool LoadMpvConfig { get; set; } = true;

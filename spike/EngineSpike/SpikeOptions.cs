@@ -31,6 +31,15 @@ public sealed record SpikeOptions(Engine? Engine, string? Path, bool Mute, int? 
     /// <summary>Play TrueHD tracks as Atmos objects (truehd decoder + Windows Spatial Sound) instead of a 7.1 downmix.</summary>
     public bool TrueHdAtmos { get; init; }
 
+    /// <summary>
+    /// Play a 5.1/7.1 track as speakers in Spatial Sound (FFmpeg + static objects) when the output
+    /// would otherwise mix it down to stereo, as the app does.
+    /// </summary>
+    public bool SpatialBeds { get; init; }
+
+    /// <summary>Log every audio stream format this process opens (IAudioClient and ISpatialAudioClient calls).</summary>
+    public bool AudioTrace { get; init; }
+
     /// <summary>DV info mode: write the file's Dolby Vision configuration and first RPU to this path and exit.</summary>
     public string? DvInfoOutput { get; init; }
 
@@ -76,6 +85,8 @@ public sealed record SpikeOptions(Engine? Engine, string? Path, bool Mute, int? 
         string? atmosLab = null;
         string? bed = null;
         bool trueHdAtmos = false;
+        bool spatialBeds = false;
+        bool audioTrace = false;
         string? dvInfoOutput = null;
         string? chapterInfoOutput = null;
         string? subtitleTestFolder = null;
@@ -134,6 +145,12 @@ public sealed record SpikeOptions(Engine? Engine, string? Path, bool Mute, int? 
                 case "--truehd-atmos":
                     trueHdAtmos = true;
                     break;
+                case "--spatial-beds":
+                    spatialBeds = true;
+                    break;
+                case "--audio-trace":
+                    audioTrace = true;
+                    break;
                 case "--dv-info" when i + 1 < args.Length:
                     dvInfoOutput = args[++i];
                     break;
@@ -187,6 +204,8 @@ public sealed record SpikeOptions(Engine? Engine, string? Path, bool Mute, int? 
             AtmosLab = atmosLab,
             Bed = bed,
             TrueHdAtmos = trueHdAtmos,
+            SpatialBeds = spatialBeds,
+            AudioTrace = audioTrace,
             DvInfoOutput = dvInfoOutput,
             ChapterInfoOutput = chapterInfoOutput,
             DisplayInfoOutput = displayInfoOutput,

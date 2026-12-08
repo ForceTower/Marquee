@@ -28,8 +28,8 @@ public sealed partial class MainWindow : Window
     // Held in fields: an unreferenced DispatcherQueueTimer can be garbage collected and stop firing.
     private DispatcherQueueTimer? _exitTimer;
     private DispatcherQueueTimer? _heartbeatTimer;
-    private DispatcherQueueTimer? _atmosClockTimer;
-    private AtmosPlayback? _atmos;
+    private DispatcherQueueTimer? _spatialClockTimer;
+    private SpatialPlayback? _spatial;
     private PresentationClock? _clock;
     private MediaPlaybackItem? _mfItem;
     private MediaSource? _mfSource;
@@ -54,6 +54,10 @@ public sealed partial class MainWindow : Window
         _log = new DiagLog(InfoText, LogText, DispatcherQueue);
         _log.Line($"logs: {_log.Directory} (UI thread {Environment.CurrentManagedThreadId})");
         _log.Line($"Store codec runtime: {StoreCodecRuntime.Preload()}");
+        if (options.AudioTrace)
+        {
+            AudioClientTrace.Install(line => _log.Line($"audio: {line}"));
+        }
 
         _mpvInfoTimer = DispatcherQueue.CreateTimer();
         _mpvInfoTimer.Interval = TimeSpan.FromSeconds(1.5);
@@ -137,7 +141,7 @@ public sealed partial class MainWindow : Window
             _heartbeatTimer.Interval = TimeSpan.FromSeconds(3);
             _heartbeatTimer.Tick += (_, _) => _log.Line(
                 $"heartbeat: {_active?.ToString() ?? "idle"} {CurrentPosition?.ToString(@"hh\:mm\:ss\.fff")}" +
-                (_atmos is { } atmos ? " · " + AtmosStatus(atmos) : ""));
+                (_spatial is { } spatial ? " · " + SpatialStatus(spatial) : ""));
             _heartbeatTimer.Start();
         }
 
@@ -244,14 +248,23 @@ public sealed partial class MainWindow : Window
             {
                 bool windowsDts = StoreCodecRuntime.Loaded && StoreCodecRuntime.HasDtsDecoder && !_options.FfmpegDts;
                 int? atmosTrack = TrueHdAtmosBox.IsChecked == true ? await Task.Run(() => FindTrueHdTrack(path, audioLanguage)) : null;
-                DemuxerMediaSource demuxed = await Task.Run(() => DemuxerMediaSource.Open(Demuxer.Open(path), !_options.NoDolbyVision, windowsDts, atmosTrack));
+                MediaTrack? bedTrack = atmosTrack is null && _options.SpatialBeds
+                    ? await Task.Run(() => FindBedTrack(path, audioLanguage, windowsDts))
+                    : null;
+                int? external = atmosTrack ?? bedTrack?.Number;
+                DemuxerMediaSource demuxed = await Task.Run(() => DemuxerMediaSource.Open(Demuxer.Open(path), !_options.NoDolbyVision, windowsDts, external));
                 string reader = $"{demuxed.Demuxer.Container} reader";
                 demuxed.Error += message => _log.Line($"{reader} error: {message}");
                 demuxed.Trace += message => _log.Line($"{reader}: {message}");
                 _log.Block($"Marquee {reader}", demuxed.Description);
                 if (atmosTrack is int track)
                 {
-                    StartAtmos(path, demuxed, track);
+                    StartSpatial(path, demuxed, track, new TrueHdAtmosDecoder(), $"TrueHD track #{track} → truehd decoder → Windows Spatial Sound");
+                }
+                else if (bedTrack is not null)
+                {
+                    StartSpatial(path, demuxed, bedTrack.Number, new ChannelBedDecoder(bedTrack),
+                        $"{bedTrack.CodecId} track #{bedTrack.Number} → FFmpeg → one static Spatial Sound object per speaker");
                 }
 
                 _mfSource = MediaSource.CreateFromMediaStreamSource(demuxed.Source);
@@ -312,48 +325,69 @@ public sealed partial class MainWindow : Window
         return (trueHd.FirstOrDefault(t => language is not null && Language.Key(t.DisplayLanguage) == language) ?? trueHd.FirstOrDefault())?.Number;
     }
 
-    private void StartAtmos(string path, DemuxerMediaSource demuxed, int track)
+    /// <summary>
+    /// The 5.1/7.1 track to play as speakers in Spatial Sound (the preferred language's if there is
+    /// one, else the --audio-track one or the first), if the output would mix it down to stereo.
+    /// </summary>
+    private MediaTrack? FindBedTrack(string path, string? language, bool windowsDts)
     {
-        _clock = new PresentationClock();
-        _clock.Trace += message => _log.Line($"Atmos: {message}");
-        _atmos = new AtmosPlayback(path, track, new TrueHdAtmosDecoder(), _clock);
-        _atmos.Output.Muted = _options.Mute;
-        _atmos.Failed += message => _log.Line($"Atmos: {message}");
-        _atmos.Trace += message => _log.Line($"Atmos: {message}");
-        demuxed.Seeked += _clock.OnSeeked;
-        demuxed.Seeked += _atmos.OnSeeked;
-        demuxed.StartGate = _atmos.WaitUntilReadyAsync;
-        demuxed.StartReleased += _clock.OnStartReleased;
-        _atmosClockTimer = DispatcherQueue.CreateTimer();
-        _atmosClockTimer.Interval = TimeSpan.FromMilliseconds(50);
-        _atmosClockTimer.Tick += (_, _) => _clock?.Update(
-            _mf.PlaybackSession.Position, _mf.PlaybackSession.PlaybackState == MediaPlaybackState.Playing);
-        _atmosClockTimer.Start();
-        _log.Line($"Atmos: TrueHD track #{track} → truehd decoder → Windows Spatial Sound ([ / ] shift lip-sync)");
+        using var demuxer = Demuxer.Open(path, 64 * 1024);
+        var audio = demuxer.Tracks.Where(t => t.Kind == TrackKind.Audio).ToList();
+        var track = audio.FirstOrDefault(t => language is not null && Language.Key(t.DisplayLanguage) == language)
+                    ?? audio.ElementAtOrDefault(_pendingMfTrackIndex ?? 0)
+                    ?? audio.FirstOrDefault();
+        if (track is null)
+        {
+            return null;
+        }
+
+        var decision = SpatialBeds.Decide(demuxer, track, _mfAudioDevice?.Name, windowsDts);
+        _log.Line($"Spatial Sound speakers for {track.CodecId} track #{track.Number}: {(decision.Use ? "yes" : "no")}, {decision.Reason}");
+        return decision.Use ? track : null;
     }
 
-    private string AtmosStatus(AtmosPlayback atmos)
+    private void StartSpatial(string path, DemuxerMediaSource demuxed, int track, IAtmosDecoder decoder, string description)
     {
-        var output = atmos.Output;
-        return $"Atmos: sync {output.SyncErrorMs:F1} ms, rate {output.Ratio:0.00000}, offset {output.OffsetMs} ms, " +
-               $"{output.Resyncs} resyncs, {output.Underruns} underruns, {atmos.DecodedChunks} chunks · {output.Info}";
+        _clock = new PresentationClock();
+        _clock.Trace += message => _log.Line($"Spatial: {message}");
+        _spatial = new SpatialPlayback(path, track, decoder, _clock, _mfAudioDevice?.Name);
+        _spatial.Output.Muted = _options.Mute;
+        _spatial.Failed += message => _log.Line($"Spatial: {message}");
+        _spatial.Trace += message => _log.Line($"Spatial: {message}");
+        demuxed.Seeked += _clock.OnSeeked;
+        demuxed.Seeked += _spatial.OnSeeked;
+        demuxed.StartGate = _spatial.WaitUntilReadyAsync;
+        demuxed.StartReleased += _clock.OnStartReleased;
+        _spatialClockTimer = DispatcherQueue.CreateTimer();
+        _spatialClockTimer.Interval = TimeSpan.FromMilliseconds(50);
+        _spatialClockTimer.Tick += (_, _) => _clock?.Update(
+            _mf.PlaybackSession.Position, _mf.PlaybackSession.PlaybackState == MediaPlaybackState.Playing);
+        _spatialClockTimer.Start();
+        _log.Line($"Spatial: {description} ([ / ] shift lip-sync)");
+    }
+
+    private static string SpatialStatus(SpatialPlayback spatial)
+    {
+        var output = spatial.Output;
+        return $"Spatial: sync {output.SyncErrorMs:F1} ms, rate {output.Ratio:0.00000}, offset {output.OffsetMs} ms, " +
+               $"{output.Resyncs} resyncs, {output.Underruns} underruns, {spatial.DecodedChunks} chunks · {output.Info}";
     }
 
     private void ShiftLipSync(int milliseconds)
     {
-        if (_atmos is { } atmos)
+        if (_spatial is { } spatial)
         {
-            atmos.Output.OffsetMs += milliseconds;
-            Announce($"Atmos audio offset {atmos.Output.OffsetMs:+0;-0;0} ms");
+            spatial.Output.OffsetMs += milliseconds;
+            Announce($"Spatial audio offset {spatial.Output.OffsetMs:+0;-0;0} ms");
         }
     }
 
     private void StopAll()
     {
-        _atmosClockTimer?.Stop();
-        _atmosClockTimer = null;
-        _atmos?.Dispose();
-        _atmos = null;
+        _spatialClockTimer?.Stop();
+        _spatialClockTimer = null;
+        _spatial?.Dispose();
+        _spatial = null;
         _clock = null;
         _mpvInfoTimer.Stop();
         _mpv.Stop();

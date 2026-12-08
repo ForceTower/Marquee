@@ -4,9 +4,11 @@ using FFmpeg.AutoGen;
 namespace Marquee.Playback.Matroska;
 
 /// <summary>
-/// Decodes audio codecs Windows has no decoder for (TrueHD, DTS) with FFmpeg's libavcodec, producing
-/// interleaved 32-bit float PCM for Media Foundation. Same decoders mpv uses: TrueHD gives its
-/// lossless 7.1 bed and DTS-HD MA its lossless core + XLL; Atmos/DTS:X objects are not decoded.
+/// Decodes audio with FFmpeg's libavcodec into interleaved 32-bit float PCM: codecs Windows has no
+/// decoder for (TrueHD, DTS) for Media Foundation, and any channel-based track Marquee plays
+/// through Spatial Sound itself. Same decoders mpv uses: TrueHD gives its lossless 7.1 bed and
+/// DTS-HD MA its lossless core + XLL; Atmos/DTS:X objects are not decoded. AC-3 and DD+ decode
+/// without dynamic range compression, as with mpv's <c>ad-lavc-ac3drc=0</c>.
 /// </summary>
 internal sealed unsafe class FfmpegAudioDecoder : IDisposable
 {
@@ -17,8 +19,14 @@ internal sealed unsafe class FfmpegAudioDecoder : IDisposable
         ["A_DTS"] = AVCodecID.AV_CODEC_ID_DTS,
         ["A_DTS/EXPRESS"] = AVCodecID.AV_CODEC_ID_DTS,
         ["A_DTS/LOSSLESS"] = AVCodecID.AV_CODEC_ID_DTS,
+        ["A_EAC3"] = AVCodecID.AV_CODEC_ID_EAC3,
+        ["A_AC3"] = AVCodecID.AV_CODEC_ID_AC3,
+        ["A_AAC"] = AVCodecID.AV_CODEC_ID_AAC,
+        ["A_FLAC"] = AVCodecID.AV_CODEC_ID_FLAC,
+        ["A_OPUS"] = AVCodecID.AV_CODEC_ID_OPUS,
     };
 
+    private readonly AVCodecID _codec;
     private readonly AVCodecContext* _context;
     private readonly AVPacket* _packet;
     private readonly AVFrame* _frame;
@@ -27,14 +35,30 @@ internal sealed unsafe class FfmpegAudioDecoder : IDisposable
     public string CodecName { get; }
     public int SampleRate { get; private set; }
     public int Channels { get; private set; }
+
+    /// <summary>FFmpeg's channel mask (AV_CH_*, the same bits as WAVEFORMATEXTENSIBLE's up to top back right).</summary>
     public ulong ChannelMask { get; private set; }
+
     public int Errors { get; private set; }
+
+    /// <summary>
+    /// Whether the stream carries objects FFmpeg doesn't decode: DD+ JOC or TrueHD Atmos, or
+    /// DTS:X. Known once a frame has decoded.
+    /// </summary>
+    public bool HasObjects => _codec switch
+    {
+        AVCodecID.AV_CODEC_ID_EAC3 => _context->profile == ffmpeg.AV_PROFILE_EAC3_DDP_ATMOS,
+        AVCodecID.AV_CODEC_ID_TRUEHD => _context->profile == ffmpeg.AV_PROFILE_TRUEHD_ATMOS,
+        AVCodecID.AV_CODEC_ID_DTS => _context->profile is ffmpeg.AV_PROFILE_DTS_HD_MA_X or ffmpeg.AV_PROFILE_DTS_HD_MA_X_IMAX,
+        _ => false,
+    };
 
     public static bool CanDecode(string matroskaCodecId) => CodecsByMatroskaId.ContainsKey(matroskaCodecId);
 
     public FfmpegAudioDecoder(string matroskaCodecId, byte[]? codecPrivate, int sampleRate, int channels)
     {
         AVCodecID id = CodecsByMatroskaId[matroskaCodecId];
+        _codec = id;
         AVCodec* codec = ffmpeg.avcodec_find_decoder(id);
         if (codec == null)
         {
@@ -56,7 +80,15 @@ internal sealed unsafe class FfmpegAudioDecoder : IDisposable
             _context->extradata_size = codecPrivate.Length;
         }
 
-        Check(ffmpeg.avcodec_open2(_context, codec, null), "avcodec_open2");
+        AVDictionary* options = null;
+        if (id is AVCodecID.AV_CODEC_ID_AC3 or AVCodecID.AV_CODEC_ID_EAC3)
+        {
+            ffmpeg.av_dict_set(&options, "drc_scale", "0", 0);
+        }
+
+        int opened = ffmpeg.avcodec_open2(_context, codec, &options);
+        ffmpeg.av_dict_free(&options);
+        Check(opened, "avcodec_open2");
         _packet = ffmpeg.av_packet_alloc();
         _frame = ffmpeg.av_frame_alloc();
     }
@@ -108,7 +140,16 @@ internal sealed unsafe class FfmpegAudioDecoder : IDisposable
         int samples = frame->nb_samples;
         SampleRate = frame->sample_rate;
         Channels = channels;
-        ChannelMask = frame->ch_layout.order == AVChannelOrder.AV_CHANNEL_ORDER_NATIVE ? frame->ch_layout.u.mask : 0;
+        if (frame->ch_layout.order == AVChannelOrder.AV_CHANNEL_ORDER_NATIVE)
+        {
+            ChannelMask = frame->ch_layout.u.mask;
+        }
+        else
+        {
+            AVChannelLayout fallback;
+            ffmpeg.av_channel_layout_default(&fallback, channels);
+            ChannelMask = fallback.order == AVChannelOrder.AV_CHANNEL_ORDER_NATIVE ? fallback.u.mask : 0;
+        }
 
         var format = (AVSampleFormat)frame->format;
         bool planar = ffmpeg.av_sample_fmt_is_planar(format) != 0;

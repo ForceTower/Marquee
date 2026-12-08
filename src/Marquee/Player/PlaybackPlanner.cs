@@ -3,7 +3,10 @@ using Marquee.Library;
 using Marquee.Playback;
 using Marquee.Playback.Interop;
 using Marquee.Playback.IO;
+using Marquee.Playback.MediaFoundation;
+using Marquee.Playback.SpatialAudio;
 using Marquee.Plex;
+using Marquee.Shell;
 
 namespace Marquee.Player;
 
@@ -12,7 +15,8 @@ internal sealed record PlaybackPlan(PlaybackRequest Request, EngineMode Engine, 
 /// <summary>
 /// Decides what to play and how: which file, which audio and subtitle tracks, where to start,
 /// and which engine. Media Foundation is chosen only when it adds something mpv can't (real Dolby
-/// Vision, Atmos objects, DTS:X) and can show the chosen subtitles.
+/// Vision, Atmos objects, DTS:X, surround as Spatial Sound speakers) and can show the chosen
+/// subtitles.
 /// </summary>
 internal static class PlaybackPlanner
 {
@@ -78,13 +82,15 @@ internal static class PlaybackPlanner
             PlayTrueHdAsObjects = objects,
         };
 
+        bool automatic = engine is null or EngineMode.Automatic && settings.Engine == EngineMode.Automatic;
+        bool speakers = automatic && await SurroundNeedsSpeakersAsync(request, settings, audioStream);
         var (chosen, note) = engine is { } forced and not EngineMode.Automatic
             ? (forced, null)
-            : Route(request, settings, audioStream);
+            : Route(request, settings, audioStream, speakers);
         return new PlaybackPlan(request, chosen, note);
     }
 
-    private static (EngineMode, string?) Route(PlaybackRequest r, AppSettings settings, StreamInfo? audio)
+    private static (EngineMode, string?) Route(PlaybackRequest r, AppSettings settings, StreamInfo? audio, bool speakers)
     {
         if (settings.Engine != EngineMode.Automatic)
         {
@@ -104,7 +110,7 @@ internal static class PlaybackPlanner
         bool dolbyVision = settings.DolbyVision && r.Streams.Any(s => s.Kind == StreamKind.Video && s.DoviProfile is 5 or 7 or 8);
         bool objects = r.PlayTrueHdAsObjects || audio is { Codec: "eac3", IsAtmos: true };
         bool dtsX = audio?.IsDtsX == true && StoreCodecRuntime.HasDtsDecoder;
-        bool mfAdds = dolbyVision || objects || dtsX;
+        bool mfAdds = dolbyVision || objects || dtsX || speakers;
         if (!mfAdds)
         {
             return (EngineMode.Mpv, null);
@@ -112,10 +118,33 @@ internal static class PlaybackPlanner
 
         if (r.Subtitle is int subtitle && !MediaFoundationEngine.CanShow(r, subtitle))
         {
-            return (EngineMode.Mpv, "These subtitles play through mpv, so Dolby Vision is shown as HDR10.");
+            return (EngineMode.Mpv, dolbyVision
+                ? "These subtitles play through mpv, so Dolby Vision is shown as HDR10."
+                : "These subtitles play through mpv, so the audio is mixed to stereo.");
         }
 
         return (EngineMode.MediaFoundation, null);
+    }
+
+    /// <summary>
+    /// Whether the chosen track is surround that the audio output would mix down to stereo while
+    /// Spatial Sound could place its channels: Media Foundation then plays it as Spatial Sound
+    /// speakers (mpv can't). Only for files Marquee demuxes itself, since the speakers are fed
+    /// from Marquee's own reader.
+    /// </summary>
+    private static async Task<bool> SurroundNeedsSpeakersAsync(PlaybackRequest r, AppSettings settings, StreamInfo? audio)
+    {
+        if (!settings.SurroundInSpatialSound || audio is not { Channels: > 2 } ||
+            audio.Codec is not ("eac3" or "ac3" or "aac" or "truehd" or "mlp" or "dca" or "dts" or "flac" or "opus") ||
+            !DemuxerMediaSource.Handles(r.Location))
+        {
+            return false;
+        }
+
+        string? device = settings.AudioDevice is { Length: > 0 } name ? name : null;
+        var decision = await Task.Run(() => SpatialBeds.OutputNeedsBeds(device, audio.Channels ?? 6));
+        Log.Info($"Surround as Spatial Sound speakers: {(decision.Use ? "yes" : "no")}, {decision.Reason}");
+        return decision.Use;
     }
 
     /// <summary>

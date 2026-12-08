@@ -32,8 +32,11 @@ internal sealed class SpatialAtmosOutput : IDisposable
         public bool Positioned = element.BedChannel is not null;
     }
 
+    private const int FailedPassesBeforeReport = 10;
+
     private readonly AtmosStream _stream;
     private readonly Func<VideoClock> _clock;
+    private readonly string? _deviceName;
     private readonly Thread _thread;
     private volatile bool _stop;
     private State[] _states = [];
@@ -50,6 +53,12 @@ internal sealed class SpatialAtmosOutput : IDisposable
     /// <summary>Renders silence but keeps decoding and syncing (unattended tests).</summary>
     public bool Muted { get; set; }
 
+    /// <summary>The player's volume, 0–1, on top of each element's own gain.</summary>
+    public float Volume { get; set; } = 1;
+
+    /// <summary>The output's name, once the stream is open.</summary>
+    public string? Device { get; private set; }
+
     public double ReadPosition => _read;
     public double SyncErrorMs { get; private set; }
     public double Ratio { get; private set; } = 1;
@@ -63,11 +72,13 @@ internal sealed class SpatialAtmosOutput : IDisposable
     private bool _startPending = true;
     private long _startStamp;
 
-    public SpatialAtmosOutput(AtmosStream stream, Func<VideoClock> clock)
+    /// <param name="deviceName">The output to play on, by name; null (or not found) is Windows' default.</param>
+    public SpatialAtmosOutput(AtmosStream stream, Func<VideoClock> clock, string? deviceName = null)
     {
         _stream = stream;
         _clock = clock;
-        _thread = new Thread(Run) { IsBackground = true, Name = "Atmos output", Priority = ThreadPriority.Highest };
+        _deviceName = deviceName;
+        _thread = new Thread(Run) { IsBackground = true, Name = "Spatial audio output", Priority = ThreadPriority.Highest };
         _thread.Start();
     }
 
@@ -106,7 +117,8 @@ internal sealed class SpatialAtmosOutput : IDisposable
             int dynamicCount = _states.Count(s => s.StaticType == AudioObjectType.None);
 
             using var wake = new AutoResetEvent(false);
-            stream = SpatialAudioNative.OpenDefaultEndpoint(mask, (uint)dynamicCount, wake.SafeWaitHandle.DangerousGetHandle());
+            stream = SpatialAudioNative.OpenEndpoint(_deviceName, mask, (uint)dynamicCount, wake.SafeWaitHandle.DangerousGetHandle());
+            Device = _deviceName ?? SpatialAudioNative.DefaultEndpointName();
             foreach (var state in _states.Where(s => s.StaticType != AudioObjectType.None))
             {
                 state.Object = SpatialAudioNative.ActivateObject(stream.Stream, state.StaticType);
@@ -115,13 +127,25 @@ internal sealed class SpatialAtmosOutput : IDisposable
 
             SpatialAudioNative.Start(stream.Stream);
             bool dynamicActivated = false;
+            int failedPasses = 0;
             while (!_stop)
             {
                 wake.WaitOne(200);
-                if (SpatialAudioNative.BeginUpdating(stream.Stream, out uint available, out uint frames) < 0)
+                int begun = SpatialAudioNative.BeginUpdating(stream.Stream, out uint available, out uint frames);
+                if (begun < 0)
                 {
+                    // The output went away (unplugged, or its format changed): Windows won't take
+                    // samples on this stream again.
+                    if (++failedPasses == FailedPassesBeforeReport)
+                    {
+                        Info = $"the audio output stopped taking samples (0x{begun:X8})";
+                        Failed?.Invoke(Info);
+                    }
+
                     continue;
                 }
+
+                failedPasses = 0;
 
                 if (!dynamicActivated)
                 {
@@ -245,7 +269,7 @@ internal sealed class SpatialAtmosOutput : IDisposable
                 SpatialAudioNative.SetPosition(state.Object, x, y, z);
             }
 
-            SpatialAudioNative.SetVolume(state.Object, !Muted && state.Active && state.Positioned ? state.Gain : 0);
+            SpatialAudioNative.SetVolume(state.Object, !Muted && state.Active && state.Positioned ? state.Gain * Volume : 0);
             float* buffer = SpatialAudioNative.GetBuffer(state.Object, out uint bytes);
             _buffers[e].AsSpan(0, Math.Min(frames, (int)(bytes / 4))).CopyTo(new Span<float>(buffer, (int)(bytes / 4)));
         }

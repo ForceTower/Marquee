@@ -26,8 +26,8 @@ Segoe Fluent icons) with a dark graphite and amber look.
 - **Screens:** Home (continue watching, recently added, up next), Movies and TV grids, movie and
   series detail pages, Sources, Settings.
 - **Player:** picks the engine per file. Media Foundation when it adds something mpv can't (real
-  Dolby Vision, Atmos objects, DTS:X) in MKV, MP4 or MPEG-TS/M2TS, mpv otherwise or for subtitles
-  it can't show. Plex items play the original file directly over HTTP. Progress and watched state sync back to Plex. It also does
+  Dolby Vision, Atmos objects, DTS:X, surround as Spatial Sound speakers) in MKV, MP4 or
+  MPEG-TS/M2TS, mpv otherwise or for subtitles it can't show. Plex items play the original file directly over HTTP. Progress and watched state sync back to Plex. It also does
   resume, skip intro/credits, next-episode countdown, chapters, audio and subtitle choice, picture
   in picture, frame stepping and lip-sync.
 
@@ -66,8 +66,10 @@ spike/EngineSpike/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64/EngineSpike.
 ```
 
 Command line: `EngineSpike.exe [--engine mpv|mf] [--start SECONDS] [--probe] [--mute]
-[--fullscreen] [--exit-after N] [--native-mkv] [--no-dv] [--audio-track N] [path]`. With
-`--exit-after`, a heartbeat logs the playback position every 3 s.
+[--fullscreen] [--exit-after N] [--native-mkv] [--no-dv] [--audio-track N] [--truehd-atmos]
+[--spatial-beds] [--audio-trace] [path]`. With `--exit-after`, a heartbeat logs the playback
+position every 3 s. `--audio-trace` logs every audio stream format the process asks Windows for
+and the one it gets.
 
 | Key | Action |
 |---|---|
@@ -122,7 +124,9 @@ Windows itself has no TrueHD or DTS decoder:
   for DTS, DTS-HD MA and DTS:X with spatial-object output. It only fails to load in Marquee
   because Marquee is unpackaged and can't see the VC++ runtime package the decoder links against;
   preloading that runtime fixes it. Marquee passes DTS through to it, falling back to FFmpeg when
-  Sound Unbound isn't installed.
+  Sound Unbound isn't installed. Its spatial output speaks DTS's own object metadata, though,
+  which only a DTS spatial format accepts. Under Dolby Atmos for Headphones it falls back to PCM
+  (see Surround below).
 - **TrueHD:** no decoder is available to Windows apps at all. Marquee decodes it in-process with
   FFmpeg's libavcodec and hands Media Foundation float PCM in the real channel layout. That's the
   lossless 7.1 bed, the same as mpv. For the Atmos objects, see below.
@@ -214,6 +218,34 @@ gets real heights.
 truehdd decodes the object layer at about 49× real time. On headphones the difference from the 7.1
 downmix is real but subtle, mostly height and vertical movement. The Atmos lab (`--atmos-lab`)
 A/Bs the two sample-locked and has a position test.
+
+### Surround through Spatial Sound
+
+A headset with Dolby Atmos for Headphones on looks like it should virtualize 5.1 and 7.1. But its
+endpoint can run a stereo mix format and refuse 5.1 and 7.1 in shared mode, and then every
+channel-based track is mixed down to stereo before the spatial renderer sees it. That happens in
+mpv and in Media Foundation alike: Windows' Dolby decoder, DTS Sound Unbound's decoder and plain
+PCM all end in a 2-channel stream. Only object audio got through.
+
+`--audio-trace` shows it by hooking `IAudioClient` and `ISpatialAudioClient` in-process:
+
+| Track | What Windows ended up with, before | Now |
+|---|---|---|
+| DD+ 5.1, AC-3 5.1 | stereo PCM | 6 static Spatial Sound objects |
+| DTS 5.1 (Sound Unbound) | stereo PCM: Dolby Atmos for Headphones refuses DTS's object metadata | 6 static objects |
+| Float PCM 5.1 (what FFmpeg's TrueHD and DTS decoding hand over) | stereo PCM | — |
+| TrueHD 7.1 (objects off), DTS:X 7.1 bed | — | 8 static objects |
+| DD+ Atmos | 7.1.4 static + 16 dynamic objects | unchanged |
+| TrueHD Atmos (objects on) | LFE + 11 dynamic objects | unchanged |
+
+AAC, FLAC and TrueHD 5.1 also play as 6 static objects now. DTS:X through Sound Unbound wasn't
+traced, but its objects would hit the same refusal as DTS 5.1.
+
+Marquee now decodes such a track with FFmpeg and gives each channel its speaker's static object, on
+the TrueHD Atmos pipeline. That means the same video clock, start gate and `[` / `]` lip-sync
+shift. It does that only when the output has Spatial Sound on and would mix the layout down;
+speakers or a receiver that take 5.1 keep the usual path. In an A/B by ear, the speakers sounded
+fuller than the downmix. `--spatial-beds` makes the same decision in the spike.
 
 ## License
 

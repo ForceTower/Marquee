@@ -1,3 +1,4 @@
+using Marquee.Playback.SpatialAudio;
 using Windows.Media.Audio;
 using Windows.Media.Core;
 using Windows.Media.MediaProperties;
@@ -62,9 +63,10 @@ internal static class MfDescribe
         {
             AudioTrack track = item.AudioTracks[i];
             AudioEncodingProperties p = track.GetEncodingProperties();
+            // IsSpatial isn't shown: it's false even for Atmos tracks.
             string marker = i == item.AudioTracks.SelectedIndex ? "*" : " ";
-            yield return $"{marker}audio[{i}] {track.Language} '{track.Label}' {p.Subtype} " +
-                         $"{p.ChannelCount}ch {p.SampleRate} Hz, {p.Bitrate / 1000} kbps, IsSpatial={p.IsSpatial}";
+            string bitrate = p.Bitrate > 0 ? $", {p.Bitrate / 1000} kbps" : "";
+            yield return $"{marker}audio[{i}] {track.Language} '{track.Label}' {p.Subtype} {p.ChannelCount}ch {p.SampleRate} Hz{bitrate}";
         }
     }
 
@@ -75,8 +77,8 @@ internal static class MfDescribe
         {
             var config = SpatialAudioDeviceConfiguration.GetForDeviceId(deviceId);
             lines.Add($"spatial supported = {config.IsSpatialAudioSupported}");
-            lines.Add($"active spatial format = {SpatialFormatName(config.ActiveSpatialAudioFormat)}");
-            lines.Add($"default spatial format = {SpatialFormatName(config.DefaultSpatialAudioFormat)}");
+            lines.Add($"active spatial format = {SpatialAudioNative.SpatialFormatName(config.ActiveSpatialAudioFormat)}");
+            lines.Add($"default spatial format = {SpatialAudioNative.SpatialFormatName(config.DefaultSpatialAudioFormat)}");
         }
         catch (Exception ex)
         {
@@ -84,31 +86,6 @@ internal static class MfDescribe
         }
 
         return lines;
-    }
-
-    private static string SpatialFormatName(string? format)
-    {
-        if (string.IsNullOrEmpty(format))
-        {
-            return "none";
-        }
-
-        (string Name, string Value)[] known =
-        [
-            ("Dolby Atmos for Headphones", SpatialAudioFormatSubtype.DolbyAtmosForHeadphones),
-            ("Dolby Atmos for Home Theater", SpatialAudioFormatSubtype.DolbyAtmosForHomeTheater),
-            ("Dolby Atmos for Speakers", SpatialAudioFormatSubtype.DolbyAtmosForSpeakers),
-            ("Windows Sonic", SpatialAudioFormatSubtype.WindowsSonic),
-        ];
-        foreach (var (name, value) in known)
-        {
-            if (string.Equals(value, format, StringComparison.OrdinalIgnoreCase))
-            {
-                return name;
-            }
-        }
-
-        return format;
     }
 
     private static IEnumerable<string> Attributes(MediaPropertySet properties)

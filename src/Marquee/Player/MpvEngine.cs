@@ -131,6 +131,8 @@ internal sealed class MpvEngine : IPlayerEngine
         set => TrySet("speed", value.ToString(CultureInfo.InvariantCulture));
     }
 
+    public bool CanShiftAudio => true;
+
     public int AudioDelayMs
     {
         get => _audioDelay;

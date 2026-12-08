@@ -43,7 +43,7 @@ Infuse-level quality on Windows:
 - Parked for later: volume stabilization / night mode (mpv audio filters; range compression in the
   Dolby decoder for Media Foundation).
 
-## Status (2026-12-06)
+## Status (2026-12-08)
 
 The real app (`src/Marquee`) exists: Plex PIN sign-in and sync, local folders with TMDB matching, a
 SQLite library, the Home / Movies / TV / detail / Sources / Settings screens, and the player on both
@@ -55,7 +55,8 @@ engines. `spike/EngineSpike` remains the engine test harness. Engine work proven
   the monitor.
 - Windows' Dolby decoder emits Atmos objects for JOC tracks.
 - TrueHD plays in the Media Foundation engine, decoded in-process with FFmpeg. DTS, DTS-HD MA and
-  DTS:X play through DTS Sound Unbound's Windows decoder, with FFmpeg as the fallback.
+  DTS:X play through DTS Sound Unbound's Windows decoder, with FFmpeg as the fallback. Under Dolby
+  Atmos for Headphones that decoder can't reach Spatial Sound (see Surround below).
 - **TrueHD Atmos objects play live** (`--truehd-atmos`), which no other Windows player does:
   - TrueHD's object layer is decoded with the `truehd` crate.
   - The objects are rendered as positioned objects through Windows Spatial Sound.
@@ -116,6 +117,31 @@ engines. `spike/EngineSpike` remains the engine test harness. Engine work proven
   - Checked in the app over Plex direct play:
     - A DV P7 remux read 17 chapters before its first frame, matching Plex's.
     - An MP4 WEB-DL's tracks and chapters were listed in 190 ms, with its subtitles still shown.
+- **Surround as Spatial Sound speakers** (2026-12-08):
+  - **The problem:** a headset endpoint with Dolby Atmos for Headphones on can run a stereo mix
+    format and refuse 5.1 and 7.1 in shared mode. Both engines then mixed every channel-based
+    track down to stereo before the spatial renderer saw it:
+    - mpv asked for 7.1 and got stereo.
+    - In Media Foundation, Windows' Dolby decoder (plain DD+, AC-3), DTS Sound Unbound's decoder
+      (DTS 5.1) and float PCM 5.1 (as FFmpeg's TrueHD decoding hands over) all ended in a
+      2-channel `IAudioClient.Initialize`.
+    - Only object audio reached Spatial Sound. This was traced with `--audio-trace`.
+  - **The fix:** Marquee decodes such a track with FFmpeg and plays each channel as its speaker's
+    static Spatial Sound object, on the TrueHD Atmos pipeline.
+  - **Atmos keeps its objects.** Traced in the spike:
+    - A DD+ Atmos track stays with Windows' decoder, which opens a 7.1.4 + 16-object stream.
+    - TrueHD Atmos with objects on is unchanged.
+  - **DTS:** DTS Sound Unbound's decoder asks for DTS's own object metadata, which Dolby Atmos for
+    Headphones refuses (`SPTLAUD_MD_CLNT_E_METADATA_FORMAT_NOT_FOUND`), so DTS 5.1 was stereo too.
+    That was traced on DTS 5.1 only; DTS:X objects would hit the same refusal. Both now play their
+    bed as speakers, unless a DTS spatial format is active.
+  - **Confirmed by the user by ear:**
+    - An A/B of a 5.1 stereo downmix against the same 5.1 as speakers: the speakers sound fuller.
+    - The app on a DD+ 5.1 WEB-DL dub track.
+  - **Checked in the spike:**
+    - DD+, AC-3, DTS, AAC, TrueHD and FLAC 5.1.
+    - A DTS:X remux's 7.1 bed, as 8 static objects.
+    - Sync within about 15 ms at the start, settling to about 1 ms.
 
 Next:
 
@@ -149,7 +175,8 @@ Next:
 - **Player:** `Player/PlaybackPlanner` picks the version, audio (preferred language → Atmos →
   lossless → channels), subtitles (off / forced-only / always), resume point and engine.
   Automatic routing uses Media Foundation only when it adds something (real DV, Atmos objects,
-  DTS:X), plays the container (MKV, MP4, MPEG-TS) and can show the chosen subtitles.
+  DTS:X, surround as Spatial Sound speakers), plays the container (MKV, MP4, MPEG-TS) and can show
+  the chosen subtitles.
   `MpvEngine` and `MediaFoundationEngine` implement
   `IPlayerEngine`; `PlayerView` runs a 50 ms tick, reports Plex timeline/progress every 10 s,
   scrobbles at 90 % or the final credits, shows skip-intro/credits from markers and counts down
@@ -363,7 +390,9 @@ Next:
     - `--dv-info out.txt <video>` reports a file's first RPU, e.g. `7 FEL`, and how many of the
       first 500 frames carry one.
   - Audio: DD+, AC-3 and AAC pass through compressed, so Windows' Dolby decoder decodes them with
-    objects intact. Laced AAC frames are handed over one at a time, as DTS's are.
+    objects intact. Laced AAC frames are handed over one at a time, as DTS's are. Surround that the
+    output would mix down plays outside Media Foundation instead (Surround as Spatial Sound
+    speakers, below).
   - **DTS** goes to DTS's own decoder when the user has **DTS Sound Unbound**. Its package
     registers `DTSXDecoder`, a Media Foundation audio decoder for DTS, DTS-HD and DTS:X whose
     outputs include `MFAudioFormat_Float_SpatialObjects`, so DTS:X objects can reach Windows
@@ -377,9 +406,17 @@ Next:
     - `DemuxerMediaSource` passes DTS through as `MFAudioFormat_DTS_HD`, splitting laced frames
       into one sample each.
     - Without Sound Unbound, or with `--ffmpeg-dts`, DTS falls back to FFmpeg.
+    - Its spatial stream carries DTS's own object metadata, so only a DTS spatial format (Headphone:X,
+      DTS:X) takes it. Under Dolby Atmos for Headphones, `IsSpatialAudioStreamAvailable` fails with
+      `SPTLAUD_MD_CLNT_E_METADATA_FORMAT_NOT_FOUND` and the decoder falls back to PCM, mixed to the
+      endpoint's format.
   - **TrueHD** has no Windows decoder at all. It's decoded in-process by FFmpeg's libavcodec
     (`Matroska/FfmpegAudioDecoder.cs`) and handed to Media Foundation as float PCM in the real
     channel layout. That gives the lossless 7.1 bed, but no Atmos objects (the same as mpv).
+    - `FfmpegAudioDecoder` also decodes DD+, AC-3, AAC, FLAC and Opus, for Spatial Sound speakers.
+      AC-3 and DD+ decode without dynamic range compression (`drc_scale` 0, as mpv's
+      `ad-lavc-ac3drc=0`). `HasObjects` reads the profile FFmpeg sets after the first frame: DD+
+      JOC, TrueHD Atmos, DTS:X.
     - Bindings: FFmpeg.AutoGen 9.0.1.1.
     - Libraries: BtbN's LGPL shared 9.0 build (`avcodec-63`, `avformat-63`, `avutil-61`,
       `swresample-7`), fetched by `tools/fetch-ffmpeg.ps1` into `lib/ffmpeg/`. libavformat is for
@@ -424,20 +461,22 @@ Next:
     - Every export is wrapped in `catch_unwind`, because corrupt input can panic the crate; a panic
       resets the decoder.
   - **Pipeline:**
-    - `AtmosPlayback` reads the TrueHD track through its own demuxer on a decode thread.
+    - `SpatialPlayback` reads the TrueHD track through its own demuxer on a decode thread.
     - Media Foundation gets a video-only `MediaStreamSource`, opened with
       `DemuxerMediaSource.Open(…, externalAudioTrack)`.
     - Decoded audio goes into `AtmosStream`, a 4 s ring buffer anchored to the first packet's media
       time.
     - `SpatialAtmosOutput` sends static bed channels to static objects and everything else to
       dynamic `ISpatialAudioObject`s. Dolby Atmos for Headphones endpoints typically offer 128.
+    - It plays on the output named in Settings, else Windows' default, follows the player's volume
+      and mute, and reports an output that stops taking samples.
   - **Sync:** audio follows the video clock. The UI samples `PlaybackSession.Position` every 50 ms
     and the output extrapolates between samples. Drift is absorbed by resampling up to ±0.3%;
     anything over 40 ms is a hard jump. Output latency is estimated at 40 ms, and `[` / `]` shift
     lip-sync by 10 ms.
   - **Starts and seeks:** audio is audible within about 1 ms of the first video frame. TrueHD can
     only start decoding at a major sync (≤ about 107 ms apart), and positions arrive every 32 ms.
-    - `AtmosPlayback` has its own demuxer with a 64 KB buffer, so skipped video blocks don't
+    - `SpatialPlayback` has its own demuxer with a 64 KB buffer, so skipped video blocks don't
       refill a large buffer (MPEG-TS, which can't skip, gets 1 MB).
     - On `Seeked(actualStart)` it decodes from the cue (in MPEG-TS, the major sync) at least
       250 ms earlier (pre-roll).
@@ -448,6 +487,36 @@ Next:
       start; if none arrives, it falls back after 300 ms.
   - **Track choice:** with TrueHD objects available, a remux's TrueHD (lossless, with objects) beats
     a DD+ Atmos compatibility track for English.
+- **Surround as Spatial Sound speakers** (`SpatialAudio/SpatialBeds`, `ChannelBedDecoder`;
+  Settings → Audio, on by default):
+  - **Why:** an endpoint can have Spatial Sound on (dynamic objects offered) while its
+    shared-mode mix format is stereo and `IsFormatSupported` refuses 5.1/7.1. Windows then mixes
+    channel audio to stereo before the spatial renderer, in any player. Static objects bypass that
+    mix, one per speaker.
+  - **When:** `SpatialBeds.Decide` runs when the MF engine opens a track (and
+    `OutputNeedsBeds` when the planner routes). It says yes when all of these hold:
+    - FFmpeg decodes the track, and its first frames show more than 2 channels at 48 kHz.
+    - It isn't DD+ JOC, which Windows' decoder renders as objects.
+    - The output has Spatial Sound on and refuses the layout as is.
+    - For DTS with Sound Unbound, no DTS spatial format is active.
+  - **Playback:** `ChannelBedDecoder` turns FFmpeg's frames into one bed element per channel,
+    labelled from FFmpeg's channel mask, for `SpatialPlayback` and `SpatialAtmosOutput`. That's the
+    same pipeline, clock, start gate and lip-sync shift as TrueHD Atmos.
+    - A 5.1 with back channels and no side ones uses the side objects, as Windows' 5.1 does.
+    - Tops and wides become dynamic objects at their nominal positions.
+  - **Routing:** the planner sends such a file to Media Foundation only if Marquee demuxes it (MKV,
+    MPEG-TS). MP4 stays with Windows' source, so its surround still mixes down. mpv can't hand out
+    decoded audio, so files only mpv plays stay stereo.
+  - **Engine changes:**
+    - Picking a track that may want speakers, or leaving them, reopens at the same position.
+    - So does a change of Windows' default output while the track is surround (unless Settings
+      names a device).
+    - The statistics say how the audio plays and why.
+- **Audio trace** (`SpatialAudio/AudioClientTrace`, the spike's `--audio-trace`) patches the
+  vtables of AudioSes' `IAudioClient` (Initialize, IsFormatSupported, InitializeSharedAudioStream)
+  and `ISpatialAudioClient` (IsAudioObjectFormatSupported, IsSpatialAudioStreamAvailable,
+  ActivateSpatialAudioStream). Every instance shares them, so it logs the formats Media
+  Foundation's decoders and renderer try and the one they end up with.
 - **Atmos lab** (`--atmos-lab x.atmos --bed p2.caf`): plays a truehdd DAMF decode and its 7.1
   downmix sample-locked in one spatial stream, for instant A/B. `T` runs a position test (noise
   circling, then rising overhead).
@@ -487,7 +556,8 @@ src/Marquee.Playback/     Engine library shared by the app and the spike
   IO/                     File/URL opening, HttpRangeStream for Plex direct play
   Interop/                Win32 child window that hosts mpv; Store codec runtime preload; display
                           HDR state and refresh rate
-  SpatialAudio/           Windows Spatial Sound output, TrueHD Atmos playback
+  SpatialAudio/           Windows Spatial Sound output, TrueHD Atmos and surround-as-speakers
+                          playback, the audio trace
   Subtitles/              libass and FFmpeg subtitle renderers, sources, the subtitle thread
   Previews/               Seek-bar pictures: keyframe decoding, SDR conversion, DV P5 reshaping
 spike/EngineSpike/        WinUI 3 test harness: both engines, A/B, probes, Atmos lab
@@ -533,8 +603,9 @@ spike/EngineSpike/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64/EngineSpike.
 - CLI: `--engine mpv|mf`, `--start SECONDS`, `--mute`, `--fullscreen`, `--exit-after N` (also adds
   a 3-second position heartbeat), `--probe`, `--native-mkv` (Windows' own MKV and MPEG-TS sources
   instead of Marquee's), `--no-dv`, `--audio-track N`
-  (0-based index in Media Foundation's track list), `--ffmpeg-dts`, `--truehd-atmos`, then the
-  path. Other modes:
+  (0-based index in Media Foundation's track list), `--ffmpeg-dts`, `--truehd-atmos`,
+  `--spatial-beds` (the app's surround-as-speakers decision for the preferred or `--audio-track`
+  track), `--audio-trace` (log every audio format the process opens), then the path. Other modes:
   - `--extract-track N --start S --seconds D --out f.thd <mkv>` writes raw packets, for example a
     TrueHD clip for truehdd.
   - `--sub-test <folder> [--sub-track N] [--start S] [--sub-reserve PX] <video or subtitle file>`
@@ -552,8 +623,8 @@ spike/EngineSpike/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64/EngineSpike.
   - `--display-test out.txt` switches the primary monitor for 23.976 fps and back, then HDR off and
     on, logging each step. The screen blanks a few times.
   - `--set-hdr on|off` sets HDR on the primary monitor.
-- With `--mute`, TrueHD Atmos output is silent but still decodes and syncs, and the heartbeat logs
-  sync error, rate, resyncs and underruns.
+- With `--mute`, Spatial Sound output (TrueHD Atmos, surround as speakers) is silent but still
+  decodes and syncs, and the heartbeat logs sync error, rate, resyncs and underruns.
 - To see which codecs are really in use, list the running process's loaded modules
   (`(Get-Process -Id <pid>).Modules`): `DTSXDecoder.dll`, `DolbyVisionPlugin.dll`,
   `avcodec-63.dll`, `avformat-63.dll`.
@@ -574,8 +645,10 @@ the media server's address, audio endpoint names. What the code assumes about an
   DisplayPort, not only HDMI, and some monitors need it enabled in their own menu. Windows may
   under-report a panel's peak luminance; mpv's `target-peak` corrects that.
 - **Spatial audio:** a Windows spatial format (e.g. Dolby Atmos for Headphones via Dolby Access)
-  active on the output endpoint. Headset endpoints are often stereo, with the spatial renderer
-  synthesizing 7.1 and objects, and WASAPI exclusive mode bypasses it.
+  active on the output endpoint. Headset endpoints are often stereo. The spatial renderer places
+  objects, static or dynamic, but a shared-mode stream is first mixed to the endpoint's format,
+  so 5.1 played the usual way can arrive as stereo. Some endpoints take 7.1 in shared mode and
+  others don't, even two endpoints of one headset. WASAPI exclusive mode bypasses the renderer.
 - **Audio endpoints:** their GUIDs change when Windows re-enumerates a device, so pin them by name.
 - **Media:** UNC paths work everywhere. Mapped drives can hang everything when the SMB redirector
   stalls.

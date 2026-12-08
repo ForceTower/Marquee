@@ -52,6 +52,12 @@ internal static class AtmosMapping
         ["Lw"] = (-1, 0.5f, 0),
         ["Rw"] = (1, 0.5f, 0),
         ["LFE2"] = (0, 1, 0),
+        ["Lc"] = (-0.5f, 1, 0),
+        ["Rc"] = (0.5f, 1, 0),
+        ["Cs"] = (0, -1, 0),
+        ["Ts"] = (0, 0, 1),
+        ["Tfc"] = (0, 1, 1),
+        ["Tbc"] = (0, -1, 1),
     };
 
     public static AudioObjectType StaticTypeFor(string? bedChannel) =>

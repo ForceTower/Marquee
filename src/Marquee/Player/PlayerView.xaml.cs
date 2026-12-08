@@ -706,7 +706,10 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
         }
     }
 
-    /// <summary>A new default audio output: give it a try if playback lost its sound.</summary>
+    /// <summary>
+    /// A new default audio output: give it a try if playback lost its sound, and decide again
+    /// whether surround plays as Spatial Sound speakers on it.
+    /// </summary>
     private async void RestoreSound()
     {
         try
@@ -725,6 +728,11 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
             {
                 Log.Info($"Audio output changed to {device}; trying sound again");
                 ShowMessage($"Sound is back on {device}.");
+                await ReopenAsync(withoutSound: false);
+            }
+            else if (engine is MediaFoundationEngine { OutputMatters: true } && _settings.AudioDevice is not { Length: > 0 })
+            {
+                Log.Info($"Audio output changed to {device}; reopening to suit it");
                 await ReopenAsync(withoutSound: false);
             }
         }
@@ -1534,8 +1542,8 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
     private void ShiftAudio(int milliseconds)
     {
         SetAudioDelay(_vm.AudioDelayMs + milliseconds);
-        ShowMessage(_engine?.Kind == EngineMode.MediaFoundation && _request?.PlayTrueHdAsObjects != true
-            ? "Audio sync only works with mpv or TrueHD Atmos objects"
+        ShowMessage(_engine?.CanShiftAudio == false
+            ? "Audio sync works with mpv, TrueHD Atmos objects and surround played as Spatial Sound speakers"
             : $"Audio sync {_vm.AudioDelayMs:+0;-0;0} ms");
     }
 
