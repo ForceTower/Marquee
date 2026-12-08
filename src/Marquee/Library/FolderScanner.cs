@@ -159,7 +159,7 @@ internal static class FolderScanner
                     _ => $"{t.Width}×{t.Height}",
                 };
                 streams.Add(new StreamInfo(k, ordinal, LanguageName(language), language, t.Name, display, codec, profile,
-                    t.Channels == 0 ? null : t.Channels, false, t.IsDefault, t.DolbyVision?.Profile,
+                    t.Channels == 0 ? null : t.Channels, t.IsForced, t.IsDefault, t.DolbyVision?.Profile,
                     t.Colour?.Transfer switch { 16 => "smpte2084", 18 => "arib-std-b67", _ => null }, null));
             }
 
