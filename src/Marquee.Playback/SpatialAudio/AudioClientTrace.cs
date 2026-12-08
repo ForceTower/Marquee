@@ -38,6 +38,13 @@ internal static unsafe class AudioClientTrace
         [FieldOffset(16)] public IntPtr Data;
     }
 
+    private static readonly Dictionary<Guid, string> StreamKinds = new()
+    {
+        [new("BAB5F473-B423-477B-85F5-B5A332A04153")] = "objects",
+        [new("BBC9C907-48D5-4A2E-A0C7-F7F0D67C1FB1")] = "objects with metadata",
+        [new("E9F4E3E1-8BC2-4A82-A92F-48CC08C5FC90")] = "HRTF objects",
+    };
+
     private static readonly Dictionary<Guid, string> SubFormats = new()
     {
         [new("00000001-0000-0010-8000-00aa00389b71")] = "PCM",
@@ -151,11 +158,17 @@ internal static unsafe class AudioClientTrace
         return hr;
     }
 
+    private static string StreamKind(Guid* iid) => iid == null ? "?" : StreamKinds.GetValueOrDefault(*iid, iid->ToString());
+
     [UnmanagedCallersOnly]
     private static int IsStreamAvailable(IntPtr self, Guid* streamIid, IntPtr auxiliary)
     {
         int hr = s_isStreamAvailable(self, streamIid, auxiliary);
-        s_log?.Invoke($"ISpatialAudioClient.IsSpatialAudioStreamAvailable → {Result(hr)}");
+        // For a metadata stream the auxiliary PROPVARIANT is the metadata format, a VT_CLSID.
+        string metadata = auxiliary != IntPtr.Zero && *(ushort*)auxiliary == 72 && *(Guid**)(auxiliary + 8) != null
+            ? $", metadata format {**(Guid**)(auxiliary + 8)}"
+            : "";
+        s_log?.Invoke($"ISpatialAudioClient.IsSpatialAudioStreamAvailable {StreamKind(streamIid)}{metadata} → {Result(hr)}");
         return hr;
     }
 
@@ -171,7 +184,7 @@ internal static unsafe class AudioClientTrace
             detail = $" static 0x{*(uint*)(p + 8):X}, dynamic {*(uint*)(p + 12)}–{*(uint*)(p + 16)}, {Describe(*(WaveFormat**)p)}";
         }
 
-        s_log?.Invoke($"ISpatialAudioClient.ActivateSpatialAudioStream{detail} → {Result(hr)}");
+        s_log?.Invoke($"ISpatialAudioClient.ActivateSpatialAudioStream {StreamKind(iid)}{detail} → {Result(hr)}");
         return hr;
     }
 

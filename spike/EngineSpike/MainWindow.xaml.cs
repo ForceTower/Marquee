@@ -252,7 +252,18 @@ public sealed partial class MainWindow : Window
                     ? await Task.Run(() => FindBedTrack(path, audioLanguage, windowsDts))
                     : null;
                 int? external = atmosTrack ?? bedTrack?.Number;
-                DemuxerMediaSource demuxed = await Task.Run(() => DemuxerMediaSource.Open(Demuxer.Open(path), !_options.NoDolbyVision, windowsDts, external));
+                var demuxer = await Task.Run(() => Demuxer.Open(path));
+
+                // --audio-track's track goes first, so Media Foundation starts with it rather than switching to it.
+                int? firstAudio = _pendingMfTrackIndex is int wanted
+                    ? demuxer.Tracks.Where(t => t.Kind == TrackKind.Audio).ElementAtOrDefault(wanted)?.Number
+                    : null;
+                if (firstAudio is not null)
+                {
+                    _pendingMfTrackIndex = null;
+                }
+
+                DemuxerMediaSource demuxed = await Task.Run(() => DemuxerMediaSource.Open(demuxer, !_options.NoDolbyVision, windowsDts, external, firstAudioTrack: firstAudio));
                 string reader = $"{demuxed.Demuxer.Container} reader";
                 demuxed.Error += message => _log.Line($"{reader} error: {message}");
                 demuxed.Trace += message => _log.Line($"{reader}: {message}");

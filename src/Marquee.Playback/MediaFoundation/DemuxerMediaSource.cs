@@ -70,7 +70,7 @@ internal sealed class DemuxerMediaSource
     private readonly HashSet<int> _splitLaces = new();
     private readonly Dictionary<int, Queue<(long Ticks, long Duration, byte[] Data)>> _pendingFrames = new();
 
-    private DemuxerMediaSource(IDemuxer demuxer, bool requestDolbyVision, bool windowsDts, int? externalAudioTrack, bool audio)
+    private DemuxerMediaSource(IDemuxer demuxer, bool requestDolbyVision, bool windowsDts, int? externalAudioTrack, bool audio, int? firstAudioTrack)
     {
         _requestDolbyVision = requestDolbyVision;
         _windowsDts = windowsDts;
@@ -95,7 +95,13 @@ internal sealed class DemuxerMediaSource
             Description.Add("audio left out (video-only source)");
         }
 
-        foreach (var track in _demuxer.Tracks.Where(t => t.Kind == TrackKind.Audio && externalAudioTrack is null && audio))
+        // Media Foundation starts with the first audio stream, and switching into a DTS:X track
+        // mid-stream fails in DTS Sound Unbound's decoder (MF_E_ATTRIBUTENOTFOUND), so the chosen
+        // track goes first.
+        var audioTracks = _demuxer.Tracks
+            .Where(t => t.Kind == TrackKind.Audio && externalAudioTrack is null && audio)
+            .OrderBy(t => t.Number == firstAudioTrack ? 0 : 1);
+        foreach (var track in audioTracks)
         {
             string label = track.Name ?? $"{track.CodecId[2..]} {track.Channels}ch";
             AudioEncodingProperties? properties = AudioProperties(track);
@@ -153,11 +159,13 @@ internal sealed class DemuxerMediaSource
     /// player outside Media Foundation (see <see cref="Demuxer"/> and <see cref="Seeked"/>).
     /// </param>
     /// <param name="audio">False gives Media Foundation video only, with no audio at all.</param>
-    public static DemuxerMediaSource Open(IDemuxer demuxer, bool requestDolbyVision = true, bool windowsDts = false, int? externalAudioTrack = null, bool audio = true)
+    /// <param name="firstAudioTrack">The audio track to offer first, which Media Foundation starts with.</param>
+    public static DemuxerMediaSource Open(IDemuxer demuxer, bool requestDolbyVision = true, bool windowsDts = false, int? externalAudioTrack = null,
+        bool audio = true, int? firstAudioTrack = null)
     {
         try
         {
-            return new DemuxerMediaSource(demuxer, requestDolbyVision, windowsDts, externalAudioTrack, audio);
+            return new DemuxerMediaSource(demuxer, requestDolbyVision, windowsDts, externalAudioTrack, audio, firstAudioTrack);
         }
         catch
         {

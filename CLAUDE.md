@@ -119,8 +119,13 @@ engines. `spike/EngineSpike` remains the engine test harness. Engine work proven
     - An MP4 WEB-DL's tracks and chapters were listed in 190 ms, with its subtitles still shown.
 - **Surround as Spatial Sound speakers** (2026-12-08):
   - **The problem:** a headset endpoint with Dolby Atmos for Headphones on can run a stereo mix
-    format and refuse 5.1 and 7.1 in shared mode. Both engines then mixed every channel-based
-    track down to stereo before the spatial renderer saw it:
+    format and refuse 5.1 and 7.1 in shared mode. That's a state, not a fixed property:
+    - Switching the endpoint's spatial format away and back made the same endpoint take 5.1 and
+      7.1. Windows' own path then hands multichannel to the spatial renderer.
+    - What puts an endpoint in the refusing state is unknown. A headset reconnecting is a
+      suspect.
+  - **In that state,** both engines mixed every channel-based track down to stereo before the
+    spatial renderer saw it:
     - mpv asked for 7.1 and got stereo.
     - In Media Foundation, Windows' Dolby decoder (plain DD+, AC-3), DTS Sound Unbound's decoder
       (DTS 5.1) and float PCM 5.1 (as FFmpeg's TrueHD decoding hands over) all ended in a
@@ -128,13 +133,22 @@ engines. `spike/EngineSpike` remains the engine test harness. Engine work proven
     - Only object audio reached Spatial Sound. This was traced with `--audio-trace`.
   - **The fix:** Marquee decodes such a track with FFmpeg and plays each channel as its speaker's
     static Spatial Sound object, on the TrueHD Atmos pipeline.
+    - It's checked each time a file opens, so it's the fallback for that state.
+    - When the endpoint takes the layout, the track is left to Windows (as on the endpoint after
+      the format switch).
   - **Atmos keeps its objects.** Traced in the spike:
     - A DD+ Atmos track stays with Windows' decoder, which opens a 7.1.4 + 16-object stream.
     - TrueHD Atmos with objects on is unchanged.
   - **DTS:** DTS Sound Unbound's decoder asks for DTS's own object metadata, which Dolby Atmos for
-    Headphones refuses (`SPTLAUD_MD_CLNT_E_METADATA_FORMAT_NOT_FOUND`), so DTS 5.1 was stereo too.
-    That was traced on DTS 5.1 only; DTS:X objects would hit the same refusal. Both now play their
-    bed as speakers, unless a DTS spatial format is active.
+    Headphones refuses (`SPTLAUD_MD_CLNT_E_METADATA_FORMAT_NOT_FOUND`), on DTS 5.1 and DTS:X
+    alike. So their bed plays as speakers in the refusing state, and as 7.1 PCM otherwise, unless a
+    DTS spatial format is active.
+  - **DTS:X objects work only under DTS Headphone:X** (traced). DTS:X Ultra reports
+    `LicenseNotValidForAudioEndpoint` on a headset.
+    - Under DTS Headphone:X, Windows' Dolby decoder doesn't try for objects, so DD+ Atmos plays
+      as 5.1. TrueHD Atmos through Marquee keeps its objects.
+    - By ear, DTS:X objects against the 7.1 bed under Dolby were hard to tell apart. So Dolby
+      Atmos for Headphones stays the format to use.
   - **Confirmed by the user by ear:**
     - An A/B of a 5.1 stereo downmix against the same 5.1 as speakers: the speakers sound fuller.
     - The app on a DD+ 5.1 WEB-DL dub track.
@@ -407,9 +421,17 @@ Next:
       into one sample each.
     - Without Sound Unbound, or with `--ffmpeg-dts`, DTS falls back to FFmpeg.
     - Its spatial stream carries DTS's own object metadata, so only a DTS spatial format (Headphone:X,
-      DTS:X) takes it. Under Dolby Atmos for Headphones, `IsSpatialAudioStreamAvailable` fails with
-      `SPTLAUD_MD_CLNT_E_METADATA_FORMAT_NOT_FOUND` and the decoder falls back to PCM, mixed to the
-      endpoint's format.
+      DTS:X) takes it.
+      - It asks for three metadata formats (`9ddad816-…`, `4e3aa922-…`, `2736caba-…`). DTS
+        Headphone:X takes `4e3aa922`.
+      - Under Dolby Atmos for Headphones, `IsSpatialAudioStreamAvailable` fails for all three with
+        `SPTLAUD_MD_CLNT_E_METADATA_FORMAT_NOT_FOUND`. The decoder then falls back to PCM in the
+        endpoint's format.
+    - Switching into a DTS:X track mid-stream fails in this decoder (`MF_E_ATTRIBUTENOTFOUND`, the
+      picture freezes).
+      - So `DemuxerMediaSource.Open(…, firstAudioTrack)` offers the chosen track first, and Media
+        Foundation starts with it.
+      - The engine reopens, rather than switching, when a track change goes into or out of DTS.
   - **TrueHD** has no Windows decoder at all. It's decoded in-process by FFmpeg's libavcodec
     (`Matroska/FfmpegAudioDecoder.cs`) and handed to Media Foundation as float PCM in the real
     channel layout. That gives the lossless 7.1 bed, but no Atmos objects (the same as mpv).
@@ -646,9 +668,13 @@ the media server's address, audio endpoint names. What the code assumes about an
   under-report a panel's peak luminance; mpv's `target-peak` corrects that.
 - **Spatial audio:** a Windows spatial format (e.g. Dolby Atmos for Headphones via Dolby Access)
   active on the output endpoint. Headset endpoints are often stereo. The spatial renderer places
-  objects, static or dynamic, but a shared-mode stream is first mixed to the endpoint's format,
-  so 5.1 played the usual way can arrive as stereo. Some endpoints take 7.1 in shared mode and
-  others don't, even two endpoints of one headset. WASAPI exclusive mode bypasses the renderer.
+  objects, static or dynamic, but a shared-mode stream is first mixed to whatever formats the
+  endpoint takes.
+  - Normally a headset endpoint with a spatial format on takes 5.1 and 7.1 as is, though its mix
+    format says stereo.
+  - An endpoint can get stuck refusing them, and then 5.1 played the usual way arrives as stereo.
+    Re-selecting the spatial format in Windows' sound settings clears that state.
+  - WASAPI exclusive mode bypasses the renderer.
 - **Audio endpoints:** their GUIDs change when Windows re-enumerates a device, so pin them by name.
 - **Media:** UNC paths work everywhere. Mapped drives can hang everything when the SMB redirector
   stalls.

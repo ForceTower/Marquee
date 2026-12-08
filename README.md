@@ -221,9 +221,10 @@ A/Bs the two sample-locked and has a position test.
 
 ### Surround through Spatial Sound
 
-A headset with Dolby Atmos for Headphones on looks like it should virtualize 5.1 and 7.1. But its
-endpoint can run a stereo mix format and refuse 5.1 and 7.1 in shared mode, and then every
-channel-based track is mixed down to stereo before the spatial renderer sees it. That happens in
+A headset with Dolby Atmos for Headphones on normally takes 5.1 and 7.1 and virtualizes them. But
+its endpoint can get stuck refusing anything over stereo in shared mode. Re-selecting the spatial
+format in Windows clears that, and what causes it is unknown. In that state, every channel-based
+track is mixed down to stereo before the spatial renderer sees it. That happens in
 mpv and in Media Foundation alike: Windows' Dolby decoder, DTS Sound Unbound's decoder and plain
 PCM all end in a 2-channel stream. Only object audio got through.
 
@@ -238,13 +239,17 @@ PCM all end in a 2-channel stream. Only object audio got through.
 | DD+ Atmos | 7.1.4 static + 16 dynamic objects | unchanged |
 | TrueHD Atmos (objects on) | LFE + 11 dynamic objects | unchanged |
 
-AAC, FLAC and TrueHD 5.1 also play as 6 static objects now. DTS:X through Sound Unbound wasn't
-traced, but its objects would hit the same refusal as DTS 5.1.
+AAC, FLAC and TrueHD 5.1 also play as 6 static objects now.
+
+DTS:X hits the same refusal as DTS 5.1. Its objects reach Spatial Sound only with DTS Headphone:X
+as the endpoint's format, which in turn costs DD+ Atmos its objects. By ear the DTS:X objects were
+hard to tell from the 7.1 bed, so Dolby Atmos for Headphones stays the format to use.
 
 Marquee now decodes such a track with FFmpeg and gives each channel its speaker's static object, on
 the TrueHD Atmos pipeline. That means the same video clock, start gate and `[` / `]` lip-sync
-shift. It does that only when the output has Spatial Sound on and would mix the layout down;
-speakers or a receiver that take 5.1 keep the usual path. In an A/B by ear, the speakers sounded
+shift. It checks the output each time a file opens, and does that only when Spatial Sound is on
+and the output would mix the layout down. An output that takes 5.1 keeps the usual path, so this
+is the fallback for the stuck state. In an A/B by ear, the speakers sounded
 fuller than the downmix. `--spatial-beds` makes the same decision in the spike.
 
 ## License

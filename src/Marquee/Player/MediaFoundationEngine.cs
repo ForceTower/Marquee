@@ -251,7 +251,9 @@ internal sealed class MediaFoundationEngine : IPlayerEngine
             }
 
             string reader = $"{demuxer.Container} reader";
-            var demuxed = await Task.Run(() => DemuxerMediaSource.Open(demuxer, _settings.DolbyVision, windowsDts, spatialTrack?.Number, audio: !request.WithoutSound));
+            int? firstAudio = request.Audio is int ordinal && ordinal < tracks.Count ? tracks[ordinal].Number : null;
+            var demuxed = await Task.Run(() => DemuxerMediaSource.Open(demuxer, _settings.DolbyVision, windowsDts, spatialTrack?.Number,
+                audio: !request.WithoutSound, firstAudioTrack: firstAudio));
             demuxed.Error += message => Log.Error($"{reader}: {message}");
             demuxed.Trace += message => Log.Info($"{reader}: {message}");
             demuxed.Seeked += _clock.OnSeeked;
@@ -483,7 +485,11 @@ internal sealed class MediaFoundationEngine : IPlayerEngine
     {
         if (_item is not null && ordinal < _audio.Count && _audio[ordinal].MfIndex is int index && index < _item.AudioTracks.Count)
         {
-            _item.AudioTracks.SelectedIndex = index;
+            if (_item.AudioTracks.SelectedIndex != index)
+            {
+                _item.AudioTracks.SelectedIndex = index;
+            }
+
             SelectedAudio = ordinal;
         }
     }
@@ -499,7 +505,13 @@ internal sealed class MediaFoundationEngine : IPlayerEngine
         int channels = _audio[ordinal].Channels is > 2 and var known ? known : 8;
         bool mayWantSpeakers = _settings.SurroundInSpatialSound && IsSurround(_audio[ordinal]) &&
                                (await Task.Run(() => SpatialBeds.OutputNeedsBeds(AudioDeviceName, channels))).Use;
-        if (!wantsObjects && !mayWantSpeakers && _spatial is null && !_request.WithoutSound && _audio[ordinal].MfIndex is not null)
+
+        // DTS Sound Unbound's decoder fails when playback switches into a DTS:X track mid-stream,
+        // so a switch into or out of DTS reopens with the track picked from the start.
+        bool windowsDts = StoreCodecRuntime.Loaded && StoreCodecRuntime.HasDtsDecoder;
+        bool dtsSwitch = windowsDts && (IsDts(_audio[ordinal].CodecId) ||
+                                        SelectedAudio is int current && current < _audio.Count && IsDts(_audio[current].CodecId));
+        if (!wantsObjects && !mayWantSpeakers && !dtsSwitch && _spatial is null && !_request.WithoutSound && _audio[ordinal].MfIndex is not null)
         {
             _audioRoute = null;
             SelectMfAudio(ordinal);
@@ -732,6 +744,8 @@ internal sealed class MediaFoundationEngine : IPlayerEngine
 
     private static bool IsSurround((int? MfIndex, int? TrackNumber, TrackOption Option, string? CodecId, int Channels) track) =>
         track.CodecId is { } codec && IsSurround(codec, track.Channels);
+
+    private static bool IsDts(string? codecId) => codecId?.StartsWith("A_DTS", StringComparison.Ordinal) == true;
 
     /// <summary>A track Marquee can decode with more than two channels, or an unknown count (TrueHD often says none).</summary>
     private static bool IsSurround(string codecId, int channels) =>
