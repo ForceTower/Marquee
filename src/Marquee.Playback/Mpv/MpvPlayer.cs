@@ -167,10 +167,15 @@ internal sealed class MpvPlayer : IDisposable
     public void SetFullScreenFlag(bool on) => SetProperty("fullscreen", on ? "yes" : "no");
 
     public void SetProperty(string name, string value) =>
-        Check(mpv_set_property_string(_ctx, name, value), $"property {name}");
+        Check(mpv_set_property_string(Handle, name, value), $"property {name}");
 
     public string? GetProperty(string name)
     {
+        if (_disposing)
+        {
+            return null;
+        }
+
         IntPtr value = mpv_get_property_string(_ctx, name);
         if (value == IntPtr.Zero)
         {
@@ -200,7 +205,7 @@ internal sealed class MpvPlayer : IDisposable
                 ptrs[i] = Marshal.StringToCoTaskMemUTF8(args[i]);
             }
 
-            Check(mpv_command(_ctx, ptrs), args[0]);
+            Check(mpv_command(Handle, ptrs), args[0]);
         }
         finally
         {
@@ -227,7 +232,13 @@ internal sealed class MpvPlayer : IDisposable
     }
 
     private void SetOption(string name, string value) =>
-        Check(mpv_set_option_string(_ctx, name, value), $"option {name}");
+        Check(mpv_set_option_string(Handle, name, value), $"option {name}");
+
+    /// <summary>
+    /// The handle, refused once disposal starts: a call on a destroyed handle doesn't fail, it
+    /// waits forever for mpv's core thread, which is gone.
+    /// </summary>
+    private IntPtr Handle => _disposing ? throw new ObjectDisposedException(nameof(MpvPlayer)) : _ctx;
 
     private static void Check(int result, string what)
     {
@@ -288,6 +299,11 @@ internal sealed class MpvPlayer : IDisposable
 
     public void Dispose()
     {
+        if (_disposing)
+        {
+            return;
+        }
+
         _disposing = true;
         mpv_wakeup(_ctx);
         _eventThread.Join(TimeSpan.FromSeconds(2));

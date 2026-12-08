@@ -634,6 +634,11 @@ the media server's address, audio endpoint names. What the code assumes about an
   to the main window once the press is over and no menu is open. Keys pressed in a menu also tunnel
   through the window root's `PreviewKeyDown`, so the player ignores keys from inside open popups;
   otherwise Esc in a menu closed the player.
+- mpv's events reach the UI through the dispatcher's queue, so one can run after the player has
+  closed. At a file's end mpv reconfigures its video for the idle screen right after end-file, and
+  that event is still queued when "ended" closes the player and destroys mpv. A call on a destroyed
+  handle doesn't fail: it waits forever for mpv's core thread, and the window froze. `MpvEngine`
+  drops queued events once disposed, and `MpvPlayer` refuses its handle after `Dispose`.
 - mpv's video window belongs to mpv's thread: `ShowCursor` from the UI thread doesn't hide the cursor
   over it; set mpv's `cursor-autohide` too.
 - XAML can't hide the cursor under a still pointer. WinUI sets cursors from its own input thread

@@ -34,6 +34,7 @@ internal sealed class MpvEngine : IPlayerEngine
     private int _stageHeight;
     private int _subtitleReserve;
     private double _subtitleLift;
+    private bool _disposed;
 
     public MpvEngine(IntPtr parentWindow, AppSettings settings)
     {
@@ -62,8 +63,8 @@ internal sealed class MpvEngine : IPlayerEngine
             ("network-timeout", "30"),
         ]);
         _mpv.Message += message => Log.Info($"mpv: {message}");
-        _mpv.StateChanged += id => _dispatcher.TryEnqueue(() => Log.Guard($"mpv {id}", () => OnStateChanged(id)));
-        _mpv.FileEnded += error => _dispatcher.TryEnqueue(() => Log.Guard("mpv ended", () =>
+        _mpv.StateChanged += id => Post($"mpv {id}", () => OnStateChanged(id));
+        _mpv.FileEnded += error => Post("mpv ended", () =>
         {
             _loaded?.TrySetException(new InvalidOperationException(error ?? "ended"));
             if (error is null)
@@ -74,7 +75,7 @@ internal sealed class MpvEngine : IPlayerEngine
             {
                 Failed?.Invoke($"mpv couldn't play this file: {error}");
             }
-        }));
+        });
 
         // Marquee's own settings win over mpv.conf, which loads during initialization.
         TrySet("hwdec", settings.HardwareDecoding);
@@ -443,6 +444,20 @@ internal sealed class MpvEngine : IPlayerEngine
         }
     }
 
+    /// <summary>
+    /// Runs an mpv event on the UI thread, unless the player has closed by then. At the end of a
+    /// file mpv reconfigures its video for the idle screen right after "ended", so that event is
+    /// still queued when "ended" closes the player and destroys mpv.
+    /// </summary>
+    private void Post(string context, Action action) =>
+        _dispatcher.TryEnqueue(() =>
+        {
+            if (!_disposed)
+            {
+                Log.Guard(context, action);
+            }
+        });
+
     private static string? Short(string? title) => title is { Length: > 0 and < 40 } t && !t.Contains('.') ? t : null;
 
     private static string LanguageName(string? tag)
@@ -465,6 +480,7 @@ internal sealed class MpvEngine : IPlayerEngine
 
     public void Dispose()
     {
+        _disposed = true;
         _mpv.Dispose();
         _host.Dispose();
     }
