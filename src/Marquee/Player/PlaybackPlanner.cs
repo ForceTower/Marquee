@@ -38,9 +38,12 @@ internal static class PlaybackPlanner
             throw new FileNotFoundException($"{Path.GetFileName(location)} isn't reachable. Is the drive or share connected?");
         }
 
-        int? audio = prefs.Audio ?? PickAudio(streams, settings);
+        // For an episode the show's choice comes first. The player keeps episodes' choices with the
+        // show, so one kept with the episode itself is older.
+        var show = item is { Kind: ItemKind.Episode, ShowId: { } showId } ? ShowTrackPreferences.Load(showId) : null;
+        int? audio = (show?.Audio is { } audioChoice ? MatchAudio(streams, audioChoice) : null) ?? prefs.Audio ?? PickAudio(streams, settings);
         var audioStream = streams.FirstOrDefault(s => s.Kind == StreamKind.Audio && s.Ordinal == audio);
-        int? subtitle = StartSubtitle ?? PickSubtitle(streams, settings, prefs, audioStream);
+        int? subtitle = StartSubtitle ?? PickSubtitle(streams, settings, prefs, show, audioStream);
         TimeSpan? testStart = StartAt;
         StartSubtitle = null;
         StartAt = null;
@@ -136,16 +139,48 @@ internal static class PlaybackPlanner
             candidates = audio;
         }
 
-        return candidates
-            .OrderByDescending(a => a.IsAtmos)
-            .ThenByDescending(a => a.Codec is "truehd" || a.Profile?.Contains("ma") == true || a.Codec is "flac" or "pcm")
-            .ThenByDescending(a => a.Channels ?? 0)
-            .ThenByDescending(a => a.Default)
-            .First().Ordinal;
+        return Best(candidates).Ordinal;
     }
 
-    private static int? PickSubtitle(IReadOnlyList<StreamInfo> streams, AppSettings settings, TrackPreferences prefs, StreamInfo? audio)
+    /// <summary>The audio track in its language most like the one picked in another episode, if the file has that language.</summary>
+    private static int? MatchAudio(IReadOnlyList<StreamInfo> streams, TrackChoice choice)
     {
+        var candidates = streams.Where(s => s.Kind == StreamKind.Audio && choice.SameLanguage(s)).ToList();
+        return candidates.Count == 0 ? null : Best(candidates, choice.Likeness).Ordinal;
+    }
+
+    private static StreamInfo Best(IEnumerable<StreamInfo> audio, Func<StreamInfo, int>? first = null) => audio
+        .OrderByDescending(a => first?.Invoke(a) ?? 0)
+        .ThenByDescending(a => a.IsAtmos)
+        .ThenByDescending(a => a.Codec is "truehd" || a.Profile?.Contains("ma") == true || a.Codec is "flac" or "pcm")
+        .ThenByDescending(a => a.Channels ?? 0)
+        .ThenByDescending(a => a.Default)
+        .First();
+
+    /// <summary>
+    /// The subtitle track most like the one picked in another episode: in its language, and forced
+    /// or not as it was unless the name is the same.
+    /// </summary>
+    private static int? MatchSubtitle(IReadOnlyList<StreamInfo> streams, TrackChoice choice) =>
+        ShowTrackPreferences.Numbered(streams, StreamKind.Subtitle)
+            .Where(t => choice.SameLanguage(t.Stream) && (t.Stream.Forced == choice.Forced || choice.SameTitle(t.Stream)))
+            .OrderByDescending(t => choice.Likeness(t.Stream))
+            .ThenByDescending(t => t.Stream.Default)
+            .Select(t => (int?)t.Ordinal)
+            .FirstOrDefault();
+
+    private static int? PickSubtitle(IReadOnlyList<StreamInfo> streams, AppSettings settings, TrackPreferences prefs, ShowTrackPreferences? show, StreamInfo? audio)
+    {
+        if (show is { SubtitlesOff: true })
+        {
+            return null;
+        }
+
+        if (show?.Subtitle is { } choice && MatchSubtitle(streams, choice) is int matched)
+        {
+            return matched;
+        }
+
         if (prefs.Subtitle is int chosen)
         {
             return chosen == TrackPreferences.SubtitlesOff ? null : chosen;

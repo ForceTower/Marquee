@@ -165,6 +165,17 @@ Next:
     countdown. After a show's last episode the player always returns to the show.
   - The user's star rating (`RatingControl`, Plex's 0–10 `userRating`) syncs through `/:/rate`;
     local items keep theirs across rescans.
+  - **Track choices:** audio or subtitles picked in a movie are kept with the movie, by ordinal.
+    Picked in an episode, they're kept for the whole show (`Library/ShowTrackPreferences`,
+    `show-tracks:{showId}` in `meta`), so the next episode and any later one play the same kind of
+    track.
+    - A choice is stored as what the track is, not where it sits, because episode files order
+      their tracks differently (a season from another release, for one).
+    - Each episode gets the track in that language most like it: the same name first (a release
+      can flag its forced track in one episode and not the next), then forced or not, the regional
+      variant (pt-BR and pt share a language key), codec and channels.
+    - Subtitles off stays off. Without a match, the episode's own older choice applies, then the
+      settings.
 - **Chapters:** both engines read the file's own: mpv's chapter list, or in Media Foundation
   `IDemuxer.ReadChapters` (the playback demuxer for MKV and MPEG-TS, the libavformat header read for
   MP4).

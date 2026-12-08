@@ -154,7 +154,7 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
     private async Task StartAsync(PlaybackPlan plan)
     {
         var item = plan.Request.Item;
-        Log.Info($"Play {item.Id} '{item.Title}' via {plan.Engine} from {plan.Request.Start}: {plan.Request.Location.Split('?')[0]}");
+        Log.Info($"Play {item.Id} '{item.Title}' via {plan.Engine} from {plan.Request.Start}, audio {plan.Request.Audio?.ToString() ?? "default"}, subtitle {plan.Request.Subtitle?.ToString() ?? "off"}: {plan.Request.Location.Split('?')[0]}");
         _request = plan.Request;
         _markedWatched = false;
         _upNextCancelled = false;
@@ -1169,8 +1169,7 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
 
         await engine.SelectAudioAsync(ordinal);
         _request = _request with { Audio = ordinal, WithoutSound = false, PlayTrueHdAsObjects = _settings.TrueHdAtmosObjects && engine.AudioTracks.ElementAtOrDefault(ordinal)?.IsAtmos == true };
-        var prefs = TrackPreferences.Load(_request.Item.Id);
-        (prefs with { Audio = ordinal }).Save(_request.Item.Id);
+        RememberTrack(_request, StreamKind.Audio, ordinal);
         UpdateTracks();
     }
 
@@ -1181,8 +1180,7 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
             return;
         }
 
-        var prefs = TrackPreferences.Load(_request.Item.Id);
-        (prefs with { Subtitle = ordinal ?? TrackPreferences.SubtitlesOff }).Save(_request.Item.Id);
+        RememberTrack(_request, StreamKind.Subtitle, ordinal);
         if (ordinal is not int o || engine.CanShowSubtitle(o))
         {
             engine.SelectSubtitle(ordinal);
@@ -1197,6 +1195,29 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
             Audio = engine.SelectedAudio ?? _request.Audio,
             Subtitle = ordinal,
         });
+    }
+
+    /// <summary>
+    /// Keeps a track the user picked (null: subtitles off). An episode's goes with its show, as what
+    /// the track is, so the show's other episodes play the same kind of track; anything else's, and
+    /// a subtitle file loaded in the player, with the item.
+    /// </summary>
+    private static void RememberTrack(PlaybackRequest request, StreamKind kind, int? ordinal)
+    {
+        var stream = ordinal is int o ? ShowTrackPreferences.Numbered(request.Streams, kind).FirstOrDefault(t => t.Ordinal == o).Stream : null;
+        if (request.Item is { Kind: ItemKind.Episode, ShowId: { } showId } && (stream is not null || ordinal is null))
+        {
+            var show = ShowTrackPreferences.Load(showId);
+            show = kind == StreamKind.Audio
+                ? show with { Audio = TrackChoice.Of(stream!) }
+                : show with { Subtitle = stream is null ? null : TrackChoice.Of(stream), SubtitlesOff = stream is null };
+            show.Save(showId);
+            return;
+        }
+
+        var prefs = TrackPreferences.Load(request.Item.Id);
+        prefs = kind == StreamKind.Audio ? prefs with { Audio = ordinal } : prefs with { Subtitle = ordinal ?? TrackPreferences.SubtitlesOff };
+        prefs.Save(request.Item.Id);
     }
 
     public void JumpToChapter(Chapter chapter) => SeekTo(chapter.StartMs / 1000.0, final: true);
