@@ -106,12 +106,20 @@
                 </controls:SettingsCard>
 
                 <TextBlock Text="Behavior" Style="{StaticResource GroupTitleTextStyle}" Margin="0,16,0,4" />
-                <controls:SettingsCard Glyph="&#xE893;" Header="Play next episode automatically" Description="Counts down over the final credits.">
+                <controls:SettingsCard Glyph="&#xE893;" Header="Up next during the credits"
+                                       Description="Counts down over the final credits, then starts the next episode. Cancel it to watch the credits.">
                     <ComboBox x:Name="AutoNextBox" Style="{StaticResource SettingsComboBoxStyle}" SelectionChanged="Setting_Changed">
                         <ComboBoxItem Content="Off" Tag="0" />
                         <ComboBoxItem Content="After 5 seconds" Tag="5" />
                         <ComboBoxItem Content="After 10 seconds" Tag="10" />
                         <ComboBoxItem Content="After 20 seconds" Tag="20" />
+                    </ComboBox>
+                </controls:SettingsCard>
+                <controls:SettingsCard Glyph="&#xE71A;" Header="When an episode ends"
+                                       Description="At the very end of an episode, even if up next was cancelled. After a show's last episode the player returns to the show.">
+                    <ComboBox x:Name="EpisodeEndBox" Style="{StaticResource SettingsComboBoxStyle}" SelectionChanged="Setting_Changed">
+                        <ComboBoxItem Content="Play the next episode" Tag="PlayNext" />
+                        <ComboBoxItem Content="Return to the show" Tag="ShowPage" />
                     </ComboBox>
                 </controls:SettingsCard>
                 <controls:SettingsCard Glyph="&#xEB9D;" Header="Skip intros automatically" Description="Jumps past an intro Plex has marked when playback reaches it. Seeking into an intro leaves it playing.">

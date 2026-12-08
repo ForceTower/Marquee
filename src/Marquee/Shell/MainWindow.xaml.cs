@@ -178,6 +178,15 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>Shows the episode's show, unless its page is already the one showing.</summary>
+    public void ReturnToShow(MediaItem episode)
+    {
+        if (ContentFrame.Content is not ShowDetailPage page || page.ShowId != episode.ShowId)
+        {
+            OpenItem(episode);
+        }
+    }
+
     public bool GoBack()
     {
         if (PlayerLayer.Visibility == Visibility.Visible || !ContentFrame.CanGoBack)

@@ -22,6 +22,15 @@ public enum ResumeMode
     Never,
 }
 
+/// <summary>What happens when an episode plays to its very end, whether or not up next was cancelled.</summary>
+public enum EpisodeEndAction
+{
+    PlayNext,
+
+    /// <summary>The player closes onto the show's page.</summary>
+    ShowPage,
+}
+
 public enum DynamicRangeMatching
 {
     Off,
@@ -64,7 +73,10 @@ public sealed class AppSettings
     public string SubtitleColor { get; set; } = "#FFFFFF";
     public string SubtitleOutlineColor { get; set; } = "#000000";
 
+    /// <summary>The up next countdown over the final credits; 0 shows no countdown.</summary>
     public int AutoPlayNextSeconds { get; set; } = 10;
+
+    public EpisodeEndAction AtEpisodeEnd { get; set; } = EpisodeEndAction.PlayNext;
 
     /// <summary>Jump past an intro marker when playback reaches it.</summary>
     public bool SkipIntros { get; set; }

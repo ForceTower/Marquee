@@ -39,6 +39,7 @@ public sealed partial class SettingsPage : Page
         ExclusiveSwitch.IsOn = S.ExclusiveAudio;
         LipSyncBox.Value = S.AtmosLipSyncMs;
         Select(AutoNextBox, S.AutoPlayNextSeconds.ToString(CultureInfo.InvariantCulture));
+        Select(EpisodeEndBox, S.AtEpisodeEnd.ToString());
         SkipIntrosSwitch.IsOn = S.SkipIntros;
         SkipCreditsSwitch.IsOn = S.SkipCredits;
         PopUpPromptsSwitch.IsOn = S.PopUpPrompts;
@@ -102,6 +103,7 @@ public sealed partial class SettingsPage : Page
             s.TrueHdAtmosObjects = ObjectsSwitch.IsOn;
             s.ExclusiveAudio = ExclusiveSwitch.IsOn;
             s.AutoPlayNextSeconds = int.Parse(TagOf(AutoNextBox) ?? "10", CultureInfo.InvariantCulture);
+            s.AtEpisodeEnd = Enum.Parse<EpisodeEndAction>(TagOf(EpisodeEndBox) ?? nameof(EpisodeEndAction.PlayNext));
             s.SkipIntros = SkipIntrosSwitch.IsOn;
             s.SkipCredits = SkipCreditsSwitch.IsOn;
             s.PopUpPrompts = PopUpPromptsSwitch.IsOn;

@@ -621,13 +621,17 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
             ReportProgress(engine.Duration, engine.Duration, force: true, "stopped");
         }
 
-        if (_next is not null && !_upNextCancelled && _settings.AutoPlayNextSeconds > 0)
+        if (_next is not null && _settings.AtEpisodeEnd == EpisodeEndAction.PlayNext)
         {
             PlayUpNext();
+            return;
         }
-        else
+
+        var item = _request?.Item;
+        Close();
+        if (item is { Kind: ItemKind.Episode })
         {
-            Close();
+            App.Window.ReturnToShow(item);
         }
     }
 

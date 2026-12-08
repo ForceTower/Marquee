@@ -160,6 +160,9 @@ Next:
     a seek into it. Markers wait until the engine reports a position near where it opened, since
     mpv can report the previous file's for a moment. An episode's final credits start the next one,
     if it plays automatically.
+  - At an episode's very end, Settings → When an episode ends plays the next one or returns to the
+    show's page. That holds even after up next was cancelled: Cancel only stops the credits
+    countdown. After a show's last episode the player always returns to the show.
   - The user's star rating (`RatingControl`, Plex's 0–10 `userRating`) syncs through `/:/rate`;
     local items keep theirs across rescans.
 - **Chapters:** both engines read the file's own: mpv's chapter list, or in Media Foundation

@@ -15,6 +15,8 @@ public sealed partial class ShowDetailPage : Page
 {
     public sealed record Args(string ShowId, int? Season);
 
+    public string? ShowId => _show?.Id;
+
     private MediaItem? _show;
     private List<MediaItem> _seasons = [];
     private MediaItem? _nextUp;
