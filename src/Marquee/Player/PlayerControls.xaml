@@ -236,26 +236,6 @@
                     </StackPanel>
                 </Grid>
             </StackPanel>
-
-            <!-- Skip intro / credits. After the bottom bar, whose gradient reaches over it and would take the press. -->
-            <Button x:Name="SkipButton" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,150"
-                    Height="44" Padding="20,0" CornerRadius="6" Background="#D924272C" BorderBrush="#33FFFFFF" BorderThickness="1"
-                    Content="{x:Bind ViewModel.SkipLabel, Mode=OneWay}" FontWeight="SemiBold"
-                    Visibility="{x:Bind local:Bind.Vis(ViewModel.HasSkip), Mode=OneWay}" Click="Skip_Click" />
-
-            <!-- Up next -->
-            <Border x:Name="UpNextCard" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,150" Width="360" Padding="16"
-                    CornerRadius="8" Background="#F024272C" BorderBrush="#1FFFFFFF" BorderThickness="1"
-                    Visibility="{x:Bind local:Bind.Vis(ViewModel.HasUpNext), Mode=OneWay}">
-                <StackPanel Spacing="10">
-                    <TextBlock Text="{x:Bind local:Bind.UpNextHeader(ViewModel.UpNextSeconds), Mode=OneWay}" FontSize="11" FontWeight="SemiBold" CharacterSpacing="60" Foreground="#A9AFB8" />
-                    <TextBlock Text="{x:Bind local:Bind.UpNextTitle(ViewModel.UpNext), Mode=OneWay}" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button Style="{StaticResource AccentButtonStyle}" Content="Play now" Click="UpNextPlay_Click" />
-                        <Button Content="Cancel" Click="UpNextCancel_Click" Background="#2B2F35" BorderBrush="#24FFFFFF" />
-                    </StackPanel>
-                </StackPanel>
-            </Border>
         </Grid>
 
         <!-- Mini player: browser-style picture-in-picture controls over the whole picture, shown on hover. -->
@@ -312,10 +292,6 @@
                 <TextBlock VerticalAlignment="Bottom" FontSize="12" Foreground="#C9CED6">
                     <Run Text="{x:Bind ViewModel.PositionText, Mode=OneWay}" Foreground="#F3F4F6" /><Run Text="  /  " /><Run Text="{x:Bind ViewModel.DurationText, Mode=OneWay}" />
                 </TextBlock>
-                <Button HorizontalAlignment="Right" Height="32" Padding="14,0" CornerRadius="16"
-                        Background="#D924272C" BorderBrush="#33FFFFFF" BorderThickness="1" FontSize="13" FontWeight="SemiBold"
-                        Content="{x:Bind ViewModel.SkipLabel, Mode=OneWay}"
-                        Visibility="{x:Bind local:Bind.Vis(ViewModel.HasSkip), Mode=OneWay}" Click="Skip_Click" />
                 <Grid x:Name="MiniSeekArea" Grid.Row="1" Height="28">
                     <Rectangle Height="4" RadiusX="2" RadiusY="2" Fill="#38FFFFFF" VerticalAlignment="Center" Margin="10,0" />
                     <Slider x:Name="MiniSeek" Minimum="0" Maximum="1" StepFrequency="0.1" SmallChange="10" LargeChange="60"
@@ -323,19 +299,56 @@
                             AutomationProperties.Name="Seek" />
                 </Grid>
             </Grid>
+        </Grid>
 
-            <Border HorizontalAlignment="Center" VerticalAlignment="Center" Margin="14,0" Padding="14,12" MaxWidth="340"
-                    CornerRadius="8" Background="#F024272C" BorderBrush="#1FFFFFFF" BorderThickness="1"
-                    Visibility="{x:Bind local:Bind.Vis(ViewModel.HasUpNext), Mode=OneWay}">
-                <StackPanel Spacing="8">
-                    <TextBlock Text="{x:Bind local:Bind.UpNextHeader(ViewModel.UpNextSeconds), Mode=OneWay}" FontSize="11" FontWeight="SemiBold" CharacterSpacing="60" Foreground="#A9AFB8" />
-                    <TextBlock Text="{x:Bind local:Bind.UpNextTitle(ViewModel.UpNext), Mode=OneWay}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button Style="{StaticResource AccentButtonStyle}" Content="Play now" Padding="12,4" Click="UpNextPlay_Click" />
-                        <Button Content="Cancel" Padding="12,4" Click="UpNextCancel_Click" Background="#2B2F35" BorderBrush="#24FFFFFF" />
+        <!-- Skip intro / credits and up next. They show with the controls, and by themselves for a few
+             seconds when they come up. After the controls, whose bottom gradient reaches over them and would take the press. -->
+        <Grid x:Name="Prompts" Opacity="{x:Bind local:Bind.Opacity(ViewModel.PromptsVisible), Mode=OneWay}"
+              IsHitTestVisible="{x:Bind ViewModel.PromptsVisible, Mode=OneWay}">
+            <Grid.OpacityTransition>
+                <ScalarTransition Duration="0:0:0.2" />
+            </Grid.OpacityTransition>
+
+            <Grid Visibility="{x:Bind local:Bind.VisNot(ViewModel.IsCompact), Mode=OneWay}">
+                <Button x:Name="SkipButton" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,150"
+                        Height="44" Padding="20,0" CornerRadius="6" Background="#D924272C" BorderBrush="#33FFFFFF" BorderThickness="1"
+                        Content="{x:Bind ViewModel.SkipLabel, Mode=OneWay}" FontWeight="SemiBold"
+                        Visibility="{x:Bind local:Bind.Vis(ViewModel.HasSkip), Mode=OneWay}" Click="Skip_Click" />
+
+                <Border x:Name="UpNextCard" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,150" Width="360" Padding="16"
+                        CornerRadius="8" Background="#F024272C" BorderBrush="#1FFFFFFF" BorderThickness="1"
+                        Visibility="{x:Bind local:Bind.Vis(ViewModel.HasUpNext), Mode=OneWay}">
+                    <StackPanel Spacing="10">
+                        <TextBlock Text="{x:Bind local:Bind.UpNextHeader(ViewModel.UpNextSeconds), Mode=OneWay}" FontSize="11" FontWeight="SemiBold" CharacterSpacing="60" Foreground="#A9AFB8" />
+                        <TextBlock Text="{x:Bind local:Bind.UpNextTitle(ViewModel.UpNext), Mode=OneWay}" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button Style="{StaticResource AccentButtonStyle}" Content="Play now" Click="UpNextPlay_Click" />
+                            <Button Content="Cancel" Click="UpNextCancel_Click" Background="#2B2F35" BorderBrush="#24FFFFFF" />
+                        </StackPanel>
                     </StackPanel>
-                </StackPanel>
-            </Border>
+                </Border>
+            </Grid>
+
+            <!-- In the mini player: skip just above the seek bar's right end (MiniBottom's padding plus its height), up next in the middle. -->
+            <Grid Visibility="{x:Bind local:Bind.Vis(ViewModel.IsCompact), Mode=OneWay}">
+                <Button HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,14,32" Height="32" Padding="14,0" CornerRadius="16"
+                        Background="#D924272C" BorderBrush="#33FFFFFF" BorderThickness="1" FontSize="13" FontWeight="SemiBold"
+                        Content="{x:Bind ViewModel.SkipLabel, Mode=OneWay}"
+                        Visibility="{x:Bind local:Bind.Vis(ViewModel.HasSkip), Mode=OneWay}" Click="Skip_Click" />
+
+                <Border HorizontalAlignment="Center" VerticalAlignment="Center" Margin="14,0" Padding="14,12" MaxWidth="340"
+                        CornerRadius="8" Background="#F024272C" BorderBrush="#1FFFFFFF" BorderThickness="1"
+                        Visibility="{x:Bind local:Bind.Vis(ViewModel.HasUpNext), Mode=OneWay}">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="{x:Bind local:Bind.UpNextHeader(ViewModel.UpNextSeconds), Mode=OneWay}" FontSize="11" FontWeight="SemiBold" CharacterSpacing="60" Foreground="#A9AFB8" />
+                        <TextBlock Text="{x:Bind local:Bind.UpNextTitle(ViewModel.UpNext), Mode=OneWay}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button Style="{StaticResource AccentButtonStyle}" Content="Play now" Padding="12,4" Click="UpNextPlay_Click" />
+                            <Button Content="Cancel" Padding="12,4" Click="UpNextCancel_Click" Background="#2B2F35" BorderBrush="#24FFFFFF" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
         </Grid>
 
         <!-- Statistics -->

@@ -24,7 +24,10 @@ public sealed partial class PlayerViewModel : ObservableObject
     [ObservableProperty] public partial bool IsMuted { get; set; }
     [ObservableProperty] public partial bool IsFullScreen { get; set; }
     [ObservableProperty] public partial bool IsCompact { get; set; }
-    [ObservableProperty] public partial bool ControlsVisible { get; set; } = true;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(PromptsVisible))] public partial bool ControlsVisible { get; set; } = true;
+
+    /// <summary>Skip or up next just came up, so it shows for a few seconds even with the controls hidden.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(PromptsVisible))] public partial bool PromptPeeking { get; set; }
 
     [ObservableProperty] public partial IReadOnlyList<TrackOption> AudioTracks { get; set; } = [];
     [ObservableProperty] public partial IReadOnlyList<TrackOption> SubtitleTracks { get; set; } = [];
@@ -49,6 +52,8 @@ public sealed partial class PlayerViewModel : ObservableObject
     public bool HasSkip => !string.IsNullOrEmpty(SkipLabel);
     public bool HasUpNext => UpNext is not null;
     public bool HasMessage => !string.IsNullOrEmpty(Message);
+
+    public bool PromptsVisible => ControlsVisible || PromptPeeking;
 }
 
 /// <summary>What the control surfaces can ask the player to do.</summary>

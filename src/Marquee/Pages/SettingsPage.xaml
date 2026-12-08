@@ -114,6 +114,17 @@
                         <ComboBoxItem Content="After 20 seconds" Tag="20" />
                     </ComboBox>
                 </controls:SettingsCard>
+                <controls:SettingsCard Glyph="&#xEB9D;" Header="Skip intros automatically" Description="Jumps past an intro Plex has marked when playback reaches it. Seeking into an intro leaves it playing.">
+                    <ToggleSwitch x:Name="SkipIntrosSwitch" Style="{StaticResource SettingsToggleSwitchStyle}" Toggled="Setting_Changed" />
+                </controls:SettingsCard>
+                <controls:SettingsCard Glyph="&#xE8B2;" Header="Skip credits automatically"
+                                       Description="Jumps past credits Plex has marked. At an episode's final credits the next episode starts right away, if it plays automatically.">
+                    <ToggleSwitch x:Name="SkipCreditsSwitch" Style="{StaticResource SettingsToggleSwitchStyle}" Toggled="Setting_Changed" />
+                </controls:SettingsCard>
+                <controls:SettingsCard Glyph="&#xE8BD;" Header="Pop up skip and up next"
+                                       Description="Shows the skip button and the next episode for 5 seconds when they come up, even while the controls are hidden. Off, they show only with the controls.">
+                    <ToggleSwitch x:Name="PopUpPromptsSwitch" Style="{StaticResource SettingsToggleSwitchStyle}" Toggled="Setting_Changed" />
+                </controls:SettingsCard>
                 <controls:SettingsCard Glyph="&#xE72C;" Header="Resume where you left off" Description="Progress syncs with Plex for Plex items and is kept on this PC for files.">
                     <ComboBox x:Name="ResumeBox" Style="{StaticResource SettingsComboBoxStyle}" SelectionChanged="Setting_Changed">
                         <ComboBoxItem Content="Always resume" Tag="Always" />

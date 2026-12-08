@@ -153,8 +153,15 @@ Next:
   `MpvEngine` and `MediaFoundationEngine` implement
   `IPlayerEngine`; `PlayerView` runs a 50 ms tick, reports Plex timeline/progress every 10 s,
   scrobbles at 90 % or the final credits, shows skip-intro/credits from markers and counts down
-  to the next episode. The user's star rating (`RatingControl`, Plex's 0–10 `userRating`) syncs
-  through `/:/rate`; local items keep theirs across rescans.
+  to the next episode. Those two (`Prompts` in `PlayerControls`) show by themselves for 5 s when
+  they come up, controls hidden or not, then only with the controls (Settings → Pop up skip and up
+  next; off, up next holds the controls up instead).
+  - Skip intros / credits automatically jump a marker only when playback runs into it, never after
+    a seek into it. Markers wait until the engine reports a position near where it opened, since
+    mpv can report the previous file's for a moment. An episode's final credits start the next one,
+    if it plays automatically.
+  - The user's star rating (`RatingControl`, Plex's 0–10 `userRating`) syncs through `/:/rate`;
+    local items keep theirs across rescans.
 - **Chapters:** both engines read the file's own: mpv's chapter list, or in Media Foundation
   `IDemuxer.ReadChapters` (the playback demuxer for MKV and MPEG-TS, the libavformat header read for
   MP4).

@@ -46,6 +46,7 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
     private readonly DispatcherQueueTimer _tick;
     private readonly DispatcherQueueTimer _seekTimer;
     private readonly DispatcherQueueTimer _messageTimer;
+    private readonly DispatcherQueueTimer _peekTimer;
     private readonly IntPtr _hwnd;
     private readonly AppSettings _settings = App.Services.Settings.Current;
 
@@ -59,6 +60,16 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
     private PlayerControls? _overlayControls;
     private PlaybackRequest? _request;
     private MediaItem? _next;
+    private Marker? _marker;
+
+    /// <summary>The position at the last tick, to tell playing into a marker from seeking into it.</summary>
+    private double? _previousMs;
+
+    /// <summary>Where the engine opened. Until it reports a position near there, mpv can still report the previous file's.</summary>
+    private double? _openedAtMs;
+    private long _settleBy;
+    private long _lastSeek;
+    private bool _startingNext;
     private bool _upNextCancelled;
     private long _upNextStarted;
     private long _lastActivity = Environment.TickCount64;
@@ -113,6 +124,11 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
         _messageTimer.Interval = TimeSpan.FromSeconds(6);
         _messageTimer.IsRepeating = false;
         _messageTimer.Tick += (_, _) => _vm.Message = null;
+
+        _peekTimer = DispatcherQueue.CreateTimer();
+        _peekTimer.Interval = TimeSpan.FromSeconds(5);
+        _peekTimer.IsRepeating = false;
+        _peekTimer.Tick += (_, _) => _vm.PromptPeeking = false;
     }
 
     // ---- entry point ----
@@ -143,6 +159,9 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
         _markedWatched = false;
         _upNextCancelled = false;
         _vm.UpNext = null;
+        _marker = null;
+        _vm.SkipLabel = null;
+        EndPeek();
         _vm.Message = null;
         _next = item.Kind == ItemKind.Episode ? App.Services.Db.GetNextEpisode(item) : null;
 
@@ -223,6 +242,8 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
     private async Task OpenEngineAsync(EngineMode kind, PlaybackRequest request)
     {
         _opening = true;
+        _openedAtMs = request.Start.TotalMilliseconds;
+        _previousMs = null;
         _engine?.Pause();
         _vm.IsBuffering = true;
         ShowControls();
@@ -294,6 +315,7 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
         finally
         {
             _opening = false;
+            _settleBy = Environment.TickCount64 + 5000;
         }
     }
 
@@ -380,8 +402,13 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
         int chapter = _vm.Chapters.Count(c => c.StartMs <= position.TotalMilliseconds) - 1;
         _vm.ChapterTitle = chapter < 0 ? "" : _vm.Chapters[chapter].Title ?? $"Chapter {chapter + 1}";
 
-        UpdateMarkers(position, duration);
-        UpdateUpNext(position, duration);
+        if (Settled(position))
+        {
+            UpdateMarkers(position, duration);
+            UpdateUpNext(position, duration);
+            _previousMs = position.TotalMilliseconds;
+        }
+
         ReportProgress(position, duration, force: false);
         DetectPointerMovement();
         AutoHide();
@@ -397,11 +424,65 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
         }
     }
 
+    /// <summary>
+    /// Whether the position can be trusted for markers and up next: not while opening, nor until the
+    /// engine reports a position near where it opened (or 5 s have passed).
+    /// </summary>
+    private bool Settled(TimeSpan position)
+    {
+        if (_opening)
+        {
+            return false;
+        }
+
+        if (_openedAtMs is { } start)
+        {
+            bool atStart = Math.Abs(position.TotalMilliseconds - start) <= 10_000;
+            if (!atStart && Environment.TickCount64 < _settleBy)
+            {
+                return false;
+            }
+
+            _openedAtMs = null;
+            _previousMs = atStart ? start - 1 : null;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Playback ran into <paramref name="startMs"/> since the last tick. A seek, a drag or a skip back
+    /// into a marker doesn't count, so skipping automatically never fights the user.
+    /// </summary>
+    private bool PlayedInto(double startMs, double ms) =>
+        _previousMs is { } previous && previous < startMs && ms - previous is >= 0 and < 2000
+        && _pendingSeek is null && Environment.TickCount64 - _lastSeek > 1500;
+
     private void UpdateMarkers(TimeSpan position, TimeSpan duration)
     {
         var markers = _request?.Markers ?? [];
         double ms = position.TotalMilliseconds;
         var current = markers.FirstOrDefault(m => ms >= m.StartMs && ms < m.EndMs - 2000 && m.EndMs < duration.TotalMilliseconds - 10_000);
+        if (current != _marker)
+        {
+            _marker = current;
+            bool skip = current?.Type switch
+            {
+                "intro" => _settings.SkipIntros,
+                "credits" => _settings.SkipCredits,
+                _ => false,
+            };
+            if (current is not null && skip && PlayedInto(current.StartMs, ms))
+            {
+                AutoSkip(current);
+                current = null;
+            }
+            else if (current is not null && _settings.PopUpPrompts)
+            {
+                PeekPrompts();
+            }
+        }
+
         _vm.SkipLabel = current?.Type switch
         {
             "intro" => "Skip intro",
@@ -411,14 +492,23 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
         };
     }
 
-    /// <summary>The final credits: Plex's last credits marker that runs to the end, else the last 30 s.</summary>
-    private double CreditsStartMs(TimeSpan duration) =>
-        _request?.Markers.Where(m => m.Type == "credits" && m.EndMs >= duration.TotalMilliseconds - 10_000).Select(m => (double)m.StartMs).DefaultIfEmpty(duration.TotalMilliseconds - 30_000).Max()
-        ?? duration.TotalMilliseconds - 30_000;
+    private void AutoSkip(Marker marker)
+    {
+        Log.Info($"Skipping the {marker.Type} automatically: {Format.Clock(TimeSpan.FromMilliseconds(marker.StartMs))} to {Format.Clock(TimeSpan.FromMilliseconds(marker.EndMs))}");
+        _engine?.Seek(TimeSpan.FromMilliseconds(marker.EndMs));
+        ShowMessage(marker.Type == "intro" ? "Skipped the intro" : "Skipped the credits");
+    }
+
+    /// <summary>Plex's last credits marker that runs to the end.</summary>
+    private Marker? FinalCredits(TimeSpan duration) =>
+        _request?.Markers.Where(m => m.Type == "credits" && m.EndMs >= duration.TotalMilliseconds - 10_000).MaxBy(m => m.StartMs);
+
+    /// <summary>The final credits: <see cref="FinalCredits"/>, else the last 30 s.</summary>
+    private double CreditsStartMs(TimeSpan duration) => FinalCredits(duration)?.StartMs ?? duration.TotalMilliseconds - 30_000;
 
     private void UpdateUpNext(TimeSpan position, TimeSpan duration)
     {
-        if (_next is null || _upNextCancelled || _settings.AutoPlayNextSeconds <= 0 || duration <= TimeSpan.FromMinutes(1))
+        if (_next is null || _upNextCancelled || _startingNext || _settings.AutoPlayNextSeconds <= 0 || duration <= TimeSpan.FromMinutes(1))
         {
             return;
         }
@@ -431,9 +521,23 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
 
         if (_vm.UpNext is null)
         {
+            if (_settings.SkipCredits && FinalCredits(duration) is { } credits && PlayedInto(credits.StartMs, position.TotalMilliseconds))
+            {
+                Log.Info("Skipping the final credits automatically: on to the next episode");
+                PlayUpNext();
+                return;
+            }
+
             _vm.UpNext = _next;
             _upNextStarted = Environment.TickCount64;
-            ShowControls();
+            if (_settings.PopUpPrompts)
+            {
+                PeekPrompts();
+            }
+            else
+            {
+                ShowControls();
+            }
         }
 
         int left = _settings.AutoPlayNextSeconds - (int)((Environment.TickCount64 - _upNextStarted) / 1000);
@@ -707,7 +811,8 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
 
     private void AutoHide()
     {
-        bool busy = _inline.IsBusy || _overlayControls?.IsBusy == true || _vm.UpNext is not null;
+        // Without pop-ups, up next keeps the controls up so its countdown can be seen.
+        bool busy = _inline.IsBusy || _overlayControls?.IsBusy == true || !_settings.PopUpPrompts && _vm.UpNext is not null;
         bool idle = _engine?.IsPlaying == true && Environment.TickCount64 - _lastActivity > 3000;
 
         // Like a browser's picture in picture, the mini player is only the picture unless the pointer is on it.
@@ -746,6 +851,23 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
     }
 
     private CursorBlocker? _cursorBlocker;
+
+    /// <summary>
+    /// Skip or up next came up: show it for a few seconds, controls hidden or not, then it goes with
+    /// the controls. Only with <see cref="AppSettings.PopUpPrompts"/>.
+    /// </summary>
+    private void PeekPrompts()
+    {
+        _vm.PromptPeeking = true;
+        _peekTimer.Stop();
+        _peekTimer.Start();
+    }
+
+    private void EndPeek()
+    {
+        _peekTimer.Stop();
+        _vm.PromptPeeking = false;
+    }
 
     private void ShowMessage(string message)
     {
@@ -974,6 +1096,8 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
 
     public void SeekTo(double seconds, bool final)
     {
+        _lastSeek = Environment.TickCount64;
+        _openedAtMs = null;
         _pendingSeek = seconds;
         _vm.Position = seconds;
         _vm.PositionText = Format.Clock(TimeSpan.FromSeconds(seconds));
@@ -1087,7 +1211,7 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
 
     public async void PlayUpNext()
     {
-        if (_next is not { } next)
+        if (_next is not { } next || _startingNext)
         {
             return;
         }
@@ -1098,6 +1222,7 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
         }
 
         _vm.UpNext = null;
+        _startingNext = true;
         try
         {
             var current = App.Services.Db.GetItem(next.Id) ?? next;
@@ -1107,6 +1232,10 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
         catch (Exception ex)
         {
             ShowMessage(ex.Message);
+        }
+        finally
+        {
+            _startingNext = false;
         }
     }
 
@@ -1211,6 +1340,7 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
         _tick.Stop();
         _seekTimer.Stop();
         _messageTimer.Stop();
+        EndPeek();
         _vm.Message = null;
         _vm.UpNext = null;
         SetCursorHidden(false);

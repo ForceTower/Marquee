@@ -65,6 +65,16 @@ public sealed class AppSettings
     public string SubtitleOutlineColor { get; set; } = "#000000";
 
     public int AutoPlayNextSeconds { get; set; } = 10;
+
+    /// <summary>Jump past an intro marker when playback reaches it.</summary>
+    public bool SkipIntros { get; set; }
+
+    /// <summary>Jump past a credits marker when playback reaches it; an episode's final credits go to the next one.</summary>
+    public bool SkipCredits { get; set; }
+
+    /// <summary>Skip and up next show by themselves for a few seconds when they come up, not only with the controls.</summary>
+    public bool PopUpPrompts { get; set; } = true;
+
     public ResumeMode Resume { get; set; } = ResumeMode.Always;
     public bool CompactOnFocusLoss { get; set; }
 

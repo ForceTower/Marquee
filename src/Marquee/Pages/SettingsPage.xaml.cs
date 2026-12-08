@@ -39,6 +39,9 @@ public sealed partial class SettingsPage : Page
         ExclusiveSwitch.IsOn = S.ExclusiveAudio;
         LipSyncBox.Value = S.AtmosLipSyncMs;
         Select(AutoNextBox, S.AutoPlayNextSeconds.ToString(CultureInfo.InvariantCulture));
+        SkipIntrosSwitch.IsOn = S.SkipIntros;
+        SkipCreditsSwitch.IsOn = S.SkipCredits;
+        PopUpPromptsSwitch.IsOn = S.PopUpPrompts;
         Select(ResumeBox, S.Resume.ToString());
         CompactSwitch.IsOn = S.CompactOnFocusLoss;
         Select(SubtitleModeBox, S.Subtitles.ToString());
@@ -99,6 +102,9 @@ public sealed partial class SettingsPage : Page
             s.TrueHdAtmosObjects = ObjectsSwitch.IsOn;
             s.ExclusiveAudio = ExclusiveSwitch.IsOn;
             s.AutoPlayNextSeconds = int.Parse(TagOf(AutoNextBox) ?? "10", CultureInfo.InvariantCulture);
+            s.SkipIntros = SkipIntrosSwitch.IsOn;
+            s.SkipCredits = SkipCreditsSwitch.IsOn;
+            s.PopUpPrompts = PopUpPromptsSwitch.IsOn;
             s.Resume = Enum.Parse<ResumeMode>(TagOf(ResumeBox) ?? nameof(ResumeMode.Always));
             s.CompactOnFocusLoss = CompactSwitch.IsOn;
             s.Subtitles = Enum.Parse<SubtitleMode>(TagOf(SubtitleModeBox) ?? nameof(SubtitleMode.ForcedOnly));
