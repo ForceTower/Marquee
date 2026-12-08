@@ -67,7 +67,7 @@ spike/EngineSpike/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64/EngineSpike.
 
 Command line: `EngineSpike.exe [--engine mpv|mf] [--start SECONDS] [--probe] [--mute]
 [--fullscreen] [--exit-after N] [--native-mkv] [--no-dv] [--audio-track N] [--truehd-atmos]
-[--spatial-beds] [--audio-trace] [path]`. With `--exit-after`, a heartbeat logs the playback
+[--spatial-beds] [--audio-trace] [--dolby-rf] [path]`. With `--exit-after`, a heartbeat logs the playback
 position every 3 s. `--audio-trace` logs every audio stream format the process asks Windows for
 and the one it gets.
 
@@ -218,6 +218,23 @@ gets real heights.
 truehdd decodes the object layer at about 49× real time. On headphones the difference from the 7.1
 downmix is real but subtle, mostly height and vertical movement. The Atmos lab (`--atmos-lab`)
 A/Bs the two sample-locked and has a position test.
+
+### Windows' Dolby decoder compresses by default
+
+Windows' DD+ decoder (the "Dolby Digital Plus Decoder MFT" from the Store) defaults to RF mode
+with full dynamic range compression. That's a mode made for TV sets. Measured on 8 minutes of a
+DD+ 5.1 film track, against line mode with no compression:
+
+| Short-term loudness (uncompressed) | RF mode (Windows' default) | FFmpeg, no compression |
+|---|---|---|
+| Very quiet, −70 to −40 LUFS | +9 to +11 dB | ±0.00 dB |
+| Medium, −30 to −20 LUFS | +5.3 dB | ±0.00 dB |
+| Loudest, −10 to 0 LUFS | −4.5 dB | ±0.00 dB |
+
+The decoder takes its mode from its attribute store, which Windows' player doesn't expose.
+Marquee patches the decoder class so every instance decodes in line mode with no compression, the
+same as mpv's `ad-lavc-ac3drc=0`. That covers DD+, DD+ Atmos (objects intact) and AC-3.
+`--dolby-rf` in the spike leaves the default on for comparison.
 
 ### Surround through Spatial Sound
 

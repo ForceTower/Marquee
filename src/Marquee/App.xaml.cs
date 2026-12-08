@@ -60,6 +60,8 @@ public partial class App : Application
         {
             Services = new AppServices();
             Log.Info($"Store codec runtime: {StoreCodecRuntime.Preload()}");
+            Playback.MediaFoundation.DolbyDecoderSettings.Applied += Log.Info;
+            _ = Task.Run(() => Log.Info($"Dolby decoder settings: {Playback.MediaFoundation.DolbyDecoderSettings.Install()}"));
             Player.DisplayMatcher.RestoreLeftovers();
             Theme.ApplyAccent(Services.Settings.Current.Accent);
 

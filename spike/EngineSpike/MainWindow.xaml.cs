@@ -59,6 +59,12 @@ public sealed partial class MainWindow : Window
             AudioClientTrace.Install(line => _log.Line($"audio: {line}"));
         }
 
+        if (!options.DolbyRf)
+        {
+            DolbyDecoderSettings.Applied += _log.Line;
+            _log.Line($"Dolby decoder settings: {Task.Run(DolbyDecoderSettings.Install).Result}");
+        }
+
         _mpvInfoTimer = DispatcherQueue.CreateTimer();
         _mpvInfoTimer.Interval = TimeSpan.FromSeconds(1.5);
         _mpvInfoTimer.IsRepeating = false;

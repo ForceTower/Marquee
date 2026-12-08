@@ -40,8 +40,8 @@ Infuse-level quality on Windows:
 - Display handling: switch HDR on and off, and match the refresh rate to the content.
 - Track preferences for multilingual libraries: dual audio, preferred audio and subtitle
   languages, forced subtitles.
-- Parked for later: volume stabilization / night mode (mpv audio filters; range compression in the
-  Dolby decoder for Media Foundation).
+- Parked for later: volume stabilization / night mode (mpv audio filters; the Dolby decoder's RF
+  mode for Media Foundation, through `DolbyDecoderSettings`).
 
 ## Status (2026-12-08)
 
@@ -156,6 +156,19 @@ engines. `spike/EngineSpike` remains the engine test harness. Engine work proven
     - DD+, AC-3, DTS, AAC, TrueHD and FLAC 5.1.
     - A DTS:X remux's 7.1 bed, as 8 static objects.
     - Sync within about 15 ms at the start, settling to about 1 ms.
+- **Windows' Dolby decoder without compression** (2026-12-08):
+  - **The problem:** the DD+ decoder Store package's MFT defaults to RF mode with full dynamic
+    range compression. That's what it decoded every DD+, DD+ Atmos and AC-3 track in Media
+    Foundation with.
+  - **Measured** on 8 minutes of a DD+ 5.1 WEB-DL, against line mode with compression at 0:
+    - Quiet passages came out about 11 dB louder, and the loudest about 4.5 dB quieter.
+    - The integrated loudness moved only 2 dB. EBU loudness range didn't show it, because its
+      gate leaves the quiet passages out.
+    - Line mode at 0 matched FFmpeg with `drc_scale` 0 to the hundredth of a dB.
+  - **The fix:** `DolbyDecoderSettings` patches the decoder class so every instance decodes in line
+    mode with no compression, as mpv and Marquee's own decoding do.
+    - The decoder's own startup report in Windows' player now reads LINE / 0 / 0.
+    - DD+ Atmos still opens its object stream.
 
 Next:
 
@@ -407,6 +420,22 @@ Next:
     objects intact. Laced AAC frames are handed over one at a time, as DTS's are. Surround that the
     output would mix down plays outside Media Foundation instead (Surround as Spatial Sound
     speakers, below).
+  - **Windows' Dolby decoder settings** (`MediaFoundation/DolbyDecoderSettings`, installed at
+    startup):
+    - **Defaults:** the "Dolby Digital Plus Decoder MFT" (DD+, DD+ Atmos, AC-3) runs RF mode, with
+      dialogue at −20 dBFS and the stream's heavy compression always applied.
+    - **How it's configured:** it has no `ICodecAPI`. It reads `CODECAPI_AVDecDDOperationalMode`
+      and `CODECAPI_AVDecDDDynamicRangeScaleHigh`/`Low` from its `IMFTransform` attribute store,
+      and picks up changes. It prints them ("Parsed attribute …") to stdout, which only a console
+      host shows.
+    - **The patch:** Windows' player doesn't hand out its decoders, so `DolbyDecoderSettings`
+      creates one through `MFTEnumEx`, keeps it alive (pinning the DLL), and patches the class's
+      vtable.
+      - `SetInputType` (slot 15) and `ProcessMessage` (slot 23, begin streaming) set line mode
+        with both scales at 0 on each instance. Every instance shares the vtable.
+      - Only decoders whose attribute store holds the operational mode get patched.
+    - **Night mode:** RF mode through the same patch is the ready-made "night mode", if it's ever
+      wanted.
   - **DTS** goes to DTS's own decoder when the user has **DTS Sound Unbound**. Its package
     registers `DTSXDecoder`, a Media Foundation audio decoder for DTS, DTS-HD and DTS:X whose
     outputs include `MFAudioFormat_Float_SpatialObjects`, so DTS:X objects can reach Windows
@@ -627,7 +656,8 @@ spike/EngineSpike/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64/EngineSpike.
   instead of Marquee's), `--no-dv`, `--audio-track N`
   (0-based index in Media Foundation's track list), `--ffmpeg-dts`, `--truehd-atmos`,
   `--spatial-beds` (the app's surround-as-speakers decision for the preferred or `--audio-track`
-  track), `--audio-trace` (log every audio format the process opens), then the path. Other modes:
+  track), `--audio-trace` (log every audio format the process opens), `--dolby-rf` (leave
+  Windows' Dolby decoder at its compressed RF default), then the path. Other modes:
   - `--extract-track N --start S --seconds D --out f.thd <mkv>` writes raw packets, for example a
     TrueHD clip for truehdd.
   - `--sub-test <folder> [--sub-track N] [--start S] [--sub-reserve PX] <video or subtitle file>`
@@ -690,6 +720,9 @@ the media server's address, audio endpoint names. What the code assumes about an
 - `MediaPlaybackItem(source, startTime)` trims the item: positions become relative and nothing
   before the start is reachable. Seek after `MediaOpened` instead.
 - `AudioEncodingProperties.IsSpatial` is false even for Atmos tracks, so it's useless as a check.
+- Windows' Dolby decoder compresses DD+ and AC-3 heavily unless told otherwise: RF mode,
+  compression 100 (see `DolbyDecoderSettings`). Measuring it with EBU loudness range hides it;
+  compare short-term loudness binned by level instead.
 - Matroska blocks can lace several audio frames; some DTS-HD MA tracks have 8 per block, and
   mkvmerge's AAC about 6. Windows' Dolby decoders accept the frames concatenated, but FFmpeg's DTS
   decoder and Windows' AAC decoder (raw AAC has no sync words) decode only the first frame of a

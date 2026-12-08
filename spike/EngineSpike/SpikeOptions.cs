@@ -40,6 +40,9 @@ public sealed record SpikeOptions(Engine? Engine, string? Path, bool Mute, int? 
     /// <summary>Log every audio stream format this process opens (IAudioClient and ISpatialAudioClient calls).</summary>
     public bool AudioTrace { get; init; }
 
+    /// <summary>Leave Windows' Dolby decoder at its default RF mode with full compression, for comparison.</summary>
+    public bool DolbyRf { get; init; }
+
     /// <summary>DV info mode: write the file's Dolby Vision configuration and first RPU to this path and exit.</summary>
     public string? DvInfoOutput { get; init; }
 
@@ -87,6 +90,7 @@ public sealed record SpikeOptions(Engine? Engine, string? Path, bool Mute, int? 
         bool trueHdAtmos = false;
         bool spatialBeds = false;
         bool audioTrace = false;
+        bool dolbyRf = false;
         string? dvInfoOutput = null;
         string? chapterInfoOutput = null;
         string? subtitleTestFolder = null;
@@ -151,6 +155,9 @@ public sealed record SpikeOptions(Engine? Engine, string? Path, bool Mute, int? 
                 case "--audio-trace":
                     audioTrace = true;
                     break;
+                case "--dolby-rf":
+                    dolbyRf = true;
+                    break;
                 case "--dv-info" when i + 1 < args.Length:
                     dvInfoOutput = args[++i];
                     break;
@@ -206,6 +213,7 @@ public sealed record SpikeOptions(Engine? Engine, string? Path, bool Mute, int? 
             TrueHdAtmos = trueHdAtmos,
             SpatialBeds = spatialBeds,
             AudioTrace = audioTrace,
+            DolbyRf = dolbyRf,
             DvInfoOutput = dvInfoOutput,
             ChapterInfoOutput = chapterInfoOutput,
             DisplayInfoOutput = displayInfoOutput,
