@@ -43,7 +43,7 @@ Infuse-level quality on Windows:
 - Parked for later: volume stabilization / night mode (mpv audio filters; the Dolby decoder's RF
   mode for Media Foundation, through `DolbyDecoderSettings`).
 
-## Status (2026-12-08)
+## Status (2026-12-10)
 
 The real app (`src/Marquee`) exists: Plex PIN sign-in and sync, local folders with TMDB matching, a
 SQLite library, the Home / Movies / TV / detail / Sources / Settings screens, and the player on both
@@ -169,10 +169,18 @@ engines. `spike/EngineSpike` remains the engine test harness. Engine work proven
     mode with no compression, as mpv and Marquee's own decoding do.
     - The decoder's own startup report in Windows' player now reads LINE / 0 / 0.
     - DD+ Atmos still opens its object stream.
+- **Falling back to mpv** (2026-12-10): when Media Foundation can't open or play a file, mpv
+  carries on from the same point with the same tracks (Settings → Fall back to mpv, on by default).
+  Checked in the app, forced to Media Foundation:
+  - An H.264 High 10 MKV: Media Foundation fails just after opening, and mpv starts at the
+    requested start point.
+  - An MKV with 2 MB of random bytes mid-file: Marquee's reader fails 11 s in, and mpv picks up
+    at the position on screen, then resyncs past the damage.
+  - With the setting off, the error shows as before. A file Media Foundation plays (8-bit H.264;
+    a DV P7 remux over Plex in automatic routing) stays on Media Foundation.
 
-Next:
-
-1. Fall back to mpv when Media Foundation can't open or play a file (today it shows the error).
+Next: nothing is queued. Still open from above: dual-layer Dolby Vision from a real disc's M2TS,
+and night mode (parked).
 
 ## The app (`src/Marquee`)
 
@@ -204,6 +212,20 @@ Next:
   Automatic routing uses Media Foundation only when it adds something (real DV, Atmos objects,
   DTS:X, surround as Spatial Sound speakers), plays the container (MKV, MP4, MPEG-TS) and can show
   the chosen subtitles.
+  - **Fallback to mpv** (`PlayerView.FallBackToMpvAsync`): it covers three Media Foundation
+    failures, each followed by a message saying mpv plays the file (and Dolby Vision shows as HDR10):
+    - `OpenAsync` throws.
+    - `Failed` fires while playing: `MediaFailed`, which a reader error also raises through
+      `NotifyError`.
+    - A reopen for an audio track change fails.
+  - mpv starts at the position of the last settled tick, or the request's start if Media Foundation
+    failed while opening; a failed Media Foundation reports 0. The Media Foundation engine is
+    unloaded (`Unload`), dropping its reader and Spatial Sound playback.
+  - `IPlayerEngine.Failed` means the file stopped playing; subtitle problems are `Warning`.
+  - Media Foundation can fail a few ms *after* `MediaOpened` (H.264 High 10: `DecodingError`
+    0x80004005), while `OpenEngineAsync` is still finishing. So opens are counted, and one an engine
+    change has overtaken leaves the player alone. `MediaFailed` also fires several times per
+    failure, some after the source is cleared.
   `MpvEngine` and `MediaFoundationEngine` implement
   `IPlayerEngine`; `PlayerView` runs a 50 ms tick, reports Plex timeline/progress every 10 s,
   scrobbles at 90 % or the final credits, shows skip-intro/credits from markers and counts down

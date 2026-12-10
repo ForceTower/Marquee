@@ -29,6 +29,7 @@ public sealed partial class SettingsPage : Page
     {
         _loading = true;
         Select(EngineBox, S.Engine.ToString());
+        FallBackSwitch.IsOn = S.FallBackToMpv;
         DolbyVisionSwitch.IsOn = S.DolbyVision;
         Select(HwdecBox, S.HardwareDecoding);
         Select(ToneMapBox, S.ToneMapping);
@@ -94,6 +95,7 @@ public sealed partial class SettingsPage : Page
         App.Services.Settings.Update(s =>
         {
             s.Engine = Enum.Parse<EngineMode>(TagOf(EngineBox) ?? nameof(EngineMode.Automatic));
+            s.FallBackToMpv = FallBackSwitch.IsOn;
             s.DolbyVision = DolbyVisionSwitch.IsOn;
             s.HardwareDecoding = TagOf(HwdecBox) ?? "auto-safe";
             s.ToneMapping = TagOf(ToneMapBox) ?? "auto";

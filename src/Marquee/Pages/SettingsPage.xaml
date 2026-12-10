@@ -42,6 +42,10 @@
                         <ComboBoxItem Content="Always Media Foundation" Tag="MediaFoundation" />
                     </ComboBox>
                 </controls:SettingsCard>
+                <controls:SettingsCard Glyph="&#xE8AB;" Header="Fall back to mpv"
+                                       Description="When Media Foundation can't open or play a file, mpv carries on from the same point with the same tracks. Off, the error shows instead.">
+                    <ToggleSwitch x:Name="FallBackSwitch" Style="{StaticResource SettingsToggleSwitchStyle}" Toggled="Setting_Changed" />
+                </controls:SettingsCard>
                 <controls:SettingsCard Glyph="&#xE706;" Header="Real Dolby Vision"
                                        Description="Sends Dolby Vision to the display through Windows' Dolby Vision Extensions (profiles 5 and 8; profile 7 is converted to 8.1). Off, or with mpv, Dolby Vision is tone-mapped to HDR10.">
                     <ToggleSwitch x:Name="DolbyVisionSwitch" Style="{StaticResource SettingsToggleSwitchStyle}" Toggled="Setting_Changed" />

@@ -78,6 +78,9 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
     private bool _markedWatched;
     private bool _cursorHidden;
     private bool _opening;
+
+    /// <summary>Counts opens, so one an engine change has overtaken (a fallback, F2) leaves the player alone when it finishes.</summary>
+    private int _openGeneration;
     private double? _pendingSeek;
     private int _ticks;
 
@@ -241,6 +244,7 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
 
     private async Task OpenEngineAsync(EngineMode kind, PlaybackRequest request)
     {
+        int generation = ++_openGeneration;
         _opening = true;
         _openedAtMs = request.Start.TotalMilliseconds;
         _previousMs = null;
@@ -297,11 +301,17 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
         engine.Muted = _vm.IsMuted;
         engine.AudioDelayMs = _vm.AudioDelayMs;
         _vm.CanShowSubtitles = engine.CanShowSubtitles;
+        _request = request;
+        bool fallBack = false;
         try
         {
             await engine.OpenAsync(request);
+            if (generation != _openGeneration)
+            {
+                return;
+            }
+
             engine.Play();
-            _request = request;
             _previews.Load(request.Location);
             _vm.EngineText = engine.Description;
             UpdateTracks();
@@ -309,15 +319,62 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
         catch (Exception ex)
         {
             Log.Error($"{kind} open failed", ex);
-            _vm.IsBuffering = false;
-            ShowMessage(ex.Message);
+            if (generation != _openGeneration)
+            {
+                return;
+            }
+
+            fallBack = kind == EngineMode.MediaFoundation && _settings.FallBackToMpv;
+            if (!fallBack)
+            {
+                _vm.IsBuffering = false;
+                ShowMessage(ex.Message);
+            }
         }
         finally
         {
-            _opening = false;
-            _settleBy = Environment.TickCount64 + 5000;
+            if (generation == _openGeneration)
+            {
+                _opening = false;
+                _settleBy = Environment.TickCount64 + 5000;
+            }
+        }
+
+        if (fallBack)
+        {
+            await FallBackToMpvAsync(request);
         }
     }
+
+    /// <summary>
+    /// Media Foundation couldn't open or play the file, so mpv carries on from the same point, with the
+    /// same tracks (Settings → Fall back to mpv). If mpv can't play it either, its error shows.
+    /// </summary>
+    private async Task FallBackToMpvAsync(PlaybackRequest request)
+    {
+        try
+        {
+            Log.Info($"Falling back to mpv at {request.Start}, audio {request.Audio?.ToString() ?? "default"}, subtitle {request.Subtitle?.ToString() ?? "off"}");
+            _mf?.Unload();
+            bool dolbyVision = _settings.DolbyVision && request.Streams.Any(s => s.Kind == StreamKind.Video && s.DoviProfile is 5 or 7 or 8);
+            ShowMessage(dolbyVision
+                ? "Media Foundation couldn't play this file, so it plays through mpv, with Dolby Vision shown as HDR10."
+                : "Media Foundation couldn't play this file, so it plays through mpv.");
+            await OpenEngineAsync(EngineMode.Mpv, request);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Falling back to mpv", ex);
+            ShowMessage(ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Where the engine had got to, for another engine to carry on from: the position at the last
+    /// tick once it had settled, else where it opened. A failed Media Foundation reports 0.
+    /// </summary>
+    private TimeSpan PlayedTo(PlaybackRequest request) =>
+        !_opening && _previousMs is { } ms ? TimeSpan.FromMilliseconds(Math.Max(0, ms)) : request.Start;
 
     private void Hook(IPlayerEngine engine)
     {
@@ -344,6 +401,29 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
             }
         };
         engine.Failed += message =>
+        {
+            if (engine != _engine)
+            {
+                return;
+            }
+
+            Log.Error(message);
+            if (engine == _mf && _settings.FallBackToMpv && _request is { } request)
+            {
+                // Until the open has finished, the engine's track choices are still the last file's.
+                _ = FallBackToMpvAsync(_opening ? request : request with
+                {
+                    Start = PlayedTo(request),
+                    Audio = engine.SelectedAudio ?? request.Audio,
+                    Subtitle = engine.SelectedSubtitle,
+                });
+            }
+            else
+            {
+                ShowMessage(message);
+            }
+        };
+        engine.Warning += message =>
         {
             if (engine == _engine)
             {
@@ -1175,7 +1255,32 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
             return;
         }
 
-        await engine.SelectAudioAsync(ordinal);
+        try
+        {
+            await engine.SelectAudioAsync(ordinal);
+        }
+        catch (Exception ex) when (engine.Kind == EngineMode.MediaFoundation)
+        {
+            // Media Foundation reopens for some track changes (Spatial Sound, DTS), and that can fail.
+            Log.Error($"Media Foundation couldn't switch to audio {ordinal}", ex);
+            if (engine != _engine || _request is not { } request)
+            {
+                return;
+            }
+
+            if (_settings.FallBackToMpv)
+            {
+                RememberTrack(request, StreamKind.Audio, ordinal);
+                await FallBackToMpvAsync(request with { Start = PlayedTo(request), Audio = ordinal, Subtitle = engine.SelectedSubtitle });
+            }
+            else
+            {
+                ShowMessage(ex.Message);
+            }
+
+            return;
+        }
+
         _request = _request with { Audio = ordinal, WithoutSound = false, PlayTrueHdAsObjects = _settings.TrueHdAtmosObjects && engine.AudioTracks.ElementAtOrDefault(ordinal)?.IsAtmos == true };
         RememberTrack(_request, StreamKind.Audio, ordinal);
         UpdateTracks();

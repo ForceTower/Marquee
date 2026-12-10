@@ -47,6 +47,9 @@ public sealed class AppSettings
     public string Accent { get; set; } = "#F5B544";
 
     public EngineMode Engine { get; set; } = EngineMode.Automatic;
+
+    /// <summary>When Media Foundation can't open or play a file, mpv carries on from the same point.</summary>
+    public bool FallBackToMpv { get; set; } = true;
     public bool DolbyVision { get; set; } = true;
     public bool TrueHdAtmosObjects { get; set; } = true;
 

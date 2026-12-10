@@ -146,6 +146,7 @@ internal sealed class MpvEngine : IPlayerEngine
     public event Action? Opened;
     public event Action? Ended;
     public event Action<string>? Failed;
+    public event Action<string>? Warning;
     public event Action? TracksChanged;
 
     public VideoHostWindow Host => _host;
@@ -387,7 +388,7 @@ internal sealed class MpvEngine : IPlayerEngine
         }
         catch (InvalidOperationException ex)
         {
-            Failed?.Invoke($"Couldn't load {Path.GetFileName(path)}: {ex.Message}");
+            Warning?.Invoke($"Couldn't load {Path.GetFileName(path)}: {ex.Message}");
         }
     }
 

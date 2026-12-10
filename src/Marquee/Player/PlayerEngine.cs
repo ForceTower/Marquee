@@ -82,7 +82,12 @@ internal interface IPlayerEngine : IDisposable
 
     event Action? Opened;
     event Action? Ended;
+
+    /// <summary>The file stopped playing after it opened. Failing to open throws from <see cref="OpenAsync"/> instead.</summary>
     event Action<string>? Failed;
+
+    /// <summary>Something went wrong that playback carries on through, such as subtitles that can't be shown.</summary>
+    event Action<string>? Warning;
     event Action? TracksChanged;
 
     Task OpenAsync(PlaybackRequest request);

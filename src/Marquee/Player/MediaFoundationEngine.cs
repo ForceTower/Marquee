@@ -163,6 +163,7 @@ internal sealed class MediaFoundationEngine : IPlayerEngine
     public event Action? Opened;
     public event Action? Ended;
     public event Action<string>? Failed;
+    public event Action<string>? Warning;
     public event Action? TracksChanged;
 
     /// <summary>Whether the engine opens files of this container (Plex's name or the file's extension).</summary>
@@ -294,10 +295,17 @@ internal sealed class MediaFoundationEngine : IPlayerEngine
         // Not MediaPlaybackItem(source, start): that trims the item. Seek once it has opened.
         _pendingStart = request.Start > TimeSpan.Zero ? request.Start : null;
         _pendingAudioIndex = request.Audio;
-        _item = new MediaPlaybackItem(_source);
-        _item.AudioTracksChanged += (_, _) => _dispatcher.TryEnqueue(() => Log.Guard("MF audio tracks", MapAudioTracks));
-        _player.Source = _item;
+        var item = _item = new MediaPlaybackItem(_source);
+        item.AudioTracksChanged += (_, _) => _dispatcher.TryEnqueue(() => Log.Guard("MF audio tracks", MapAudioTracks));
+        _player.Source = item;
         await _opened.Task;
+
+        // Unloaded as it opened: it failed, and mpv has the file now.
+        if (_item != item)
+        {
+            return;
+        }
+
         if (mp4Header is not null)
         {
             var (tracks, chapters) = await mp4Header;
@@ -557,7 +565,7 @@ internal sealed class MediaFoundationEngine : IPlayerEngine
     {
         if (!CanShowSubtitleFile(path))
         {
-            Failed?.Invoke($"Media Foundation can't show {System.IO.Path.GetFileName(path)}");
+            Warning?.Invoke($"Media Foundation can't show {System.IO.Path.GetFileName(path)}");
             return;
         }
 
@@ -644,7 +652,7 @@ internal sealed class MediaFoundationEngine : IPlayerEngine
             if (generation == _subtitleGeneration)
             {
                 Log.Error($"Subtitles: couldn't show '{choice.Option.Label}'", ex);
-                Failed?.Invoke($"Couldn't show the subtitles: {ex.Message}");
+                Warning?.Invoke($"Couldn't show the subtitles: {ex.Message}");
             }
 
             return;
@@ -766,6 +774,9 @@ internal sealed class MediaFoundationEngine : IPlayerEngine
             _player.AudioDevice = device;
         }
     }
+
+    /// <summary>Lets go of the file, its reader and any Spatial Sound playback, once another engine has taken it over.</summary>
+    public void Unload() => CloseCurrent();
 
     private void CloseCurrent()
     {
