@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using Marquee.Playback.MediaFoundation;
 
 namespace Marquee.Playback.SpatialAudio;
 
@@ -7,13 +6,15 @@ namespace Marquee.Playback.SpatialAudio;
 /// Renders an <see cref="AtmosStream"/> through Windows Spatial Sound: bed channels with a static
 /// Windows channel of their own use it, every other element is a dynamic object positioned from the
 /// stream's metadata. Audio follows the video clock: drift is absorbed by resampling up to ±0.3%,
-/// and anything over 40 ms (start, seek, stall) is a hard jump.
+/// and anything over 40 ms (start, seek, stall) is a hard jump. At other playback speeds it's
+/// time-stretched (<see cref="TimeStretch"/>), so the pitch stays.
 /// </summary>
 internal sealed class SpatialAtmosOutput : IDisposable
 {
     private const double MaxRateCorrection = 0.003;
     private const double CorrectionPerSecondOfError = 0.2;
     private const double HardResyncSeconds = 0.040;
+    private const double StretchAbove = 0.01;
 
     private sealed class State(AtmosElement element, AudioObjectType staticType)
     {
@@ -43,6 +44,8 @@ internal sealed class SpatialAtmosOutput : IDisposable
     private float[][] _buffers = [];
     private double _read = double.NaN;
     private int _generation = -1;
+    private readonly TimeStretch _stretch = new();
+    private bool _stretching;
 
     /// <summary>Estimated time from handing samples to Windows until they're heard.</summary>
     public int LatencyMs { get; set; } = 40;
@@ -71,6 +74,7 @@ internal sealed class SpatialAtmosOutput : IDisposable
 
     private bool _startPending = true;
     private long _startStamp;
+    private long _lastPass;
 
     /// <param name="deviceName">The output to play on, by name; null (or not found) is Windows' default.</param>
     public SpatialAtmosOutput(AtmosStream stream, Func<VideoClock> clock, string? deviceName = null)
@@ -161,6 +165,7 @@ internal sealed class SpatialAtmosOutput : IDisposable
                 }
 
                 RenderPass((int)frames);
+                _lastPass = System.Diagnostics.Stopwatch.GetTimestamp();
                 SpatialAudioNative.EndUpdating(stream.Stream);
             }
 
@@ -194,6 +199,7 @@ internal sealed class SpatialAtmosOutput : IDisposable
         {
             _generation = _stream.Generation;
             _read = double.NaN;
+            _stretching = false;
             _startPending = true;
             _startStamp = 0;
             foreach (var state in _states.Where(s => s.Element.BedChannel is null))
@@ -203,13 +209,15 @@ internal sealed class SpatialAtmosOutput : IDisposable
         }
 
         var clock = _clock();
-        if (_startPending && clock.Playing && _startStamp == 0)
+        if (_startPending)
         {
-            _startStamp = System.Diagnostics.Stopwatch.GetTimestamp();
+            _startStamp = !clock.Playing ? 0 : _startStamp == 0 ? System.Diagnostics.Stopwatch.GetTimestamp() : _startStamp;
         }
 
+        // Latency and the lip-sync trim are wall-clock time; the media runs on at the playback speed meanwhile.
+        double rate = clock.Rate > 0 ? clock.Rate : 1;
         double target = _stream.HasBase
-            ? _stream.SampleAt(clock.Ticks + (LatencyMs + OffsetMs) * TimeSpan.TicksPerMillisecond)
+            ? _stream.SampleAt(clock.Ticks + (long)((LatencyMs + OffsetMs) * TimeSpan.TicksPerMillisecond * rate))
             : double.NaN;
         if (!clock.Playing || double.IsNaN(target))
         {
@@ -217,17 +225,25 @@ internal sealed class SpatialAtmosOutput : IDisposable
             return;
         }
 
-        double ratio = 1;
+        double ratio = rate;
         double error = double.IsNaN(_read) ? double.PositiveInfinity : _read - target;
-        if (Math.Abs(error) > HardResyncSeconds * AtmosStream.SampleRate)
+        bool stretch = Math.Abs(rate - 1) > StretchAbove;
+        if (Math.Abs(error) > HardResyncSeconds * AtmosStream.SampleRate * Math.Max(1, rate))
         {
+            if (!double.IsNaN(_read) && !_startPending)
+            {
+                Trace?.Invoke($"hard resync while playing: audio {error * 1000.0 / AtmosStream.SampleRate:+0;-0} ms off, video {TimeSpan.FromTicks(clock.Ticks):hh\\:mm\\:ss\\.fff}, " +
+                              $"{System.Diagnostics.Stopwatch.GetElapsedTime(_lastPass).TotalMilliseconds:0} ms since the last pass");
+            }
+
             _read = target;
             Resyncs++;
             error = 0;
+            _stretching = false;
         }
         else
         {
-            ratio = 1 - Math.Clamp(error / AtmosStream.SampleRate * CorrectionPerSecondOfError, -MaxRateCorrection, MaxRateCorrection);
+            ratio = rate * (1 - Math.Clamp(error / AtmosStream.SampleRate * CorrectionPerSecondOfError, -MaxRateCorrection, MaxRateCorrection));
         }
 
         SyncErrorMs = error * 1000.0 / AtmosStream.SampleRate;
@@ -239,7 +255,24 @@ internal sealed class SpatialAtmosOutput : IDisposable
             Advance(e, middle);
         }
 
-        double consumed = _stream.Read(_read, frames, ratio, _buffers, out bool underrun);
+        double consumed;
+        bool underrun;
+        if (stretch)
+        {
+            if (!_stretching)
+            {
+                _stretch.Reset();
+                _stretching = true;
+            }
+
+            _stretch.Read(_stream, _read, frames, ratio, _buffers, out underrun);
+            consumed = frames * ratio;
+        }
+        else
+        {
+            _stretching = false;
+            consumed = _stream.Read(_read, frames, ratio, _buffers, out underrun);
+        }
         if (underrun)
         {
             Underruns++;

@@ -367,7 +367,7 @@ public sealed partial class MainWindow : Window
     {
         _clock = new PresentationClock();
         _clock.Trace += message => _log.Line($"Spatial: {message}");
-        _spatial = new SpatialPlayback(path, track, decoder, _clock, _mfAudioDevice?.Name);
+        _spatial = new SpatialPlayback(path, track, decoder, _clock.Now, _mfAudioDevice?.Name);
         _spatial.Output.Muted = _options.Mute;
         _spatial.Failed += message => _log.Line($"Spatial: {message}");
         _spatial.Trace += message => _log.Line($"Spatial: {message}");

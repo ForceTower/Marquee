@@ -3,7 +3,6 @@ using Marquee.Playback;
 using Marquee.Playback.Demuxing;
 using Marquee.Playback.Interop;
 using Marquee.Playback.IO;
-using Marquee.Playback.Matroska;
 using Marquee.Playback.MediaFoundation;
 using Marquee.Playback.SpatialAudio;
 using Marquee.Playback.Subtitles;
@@ -140,6 +139,11 @@ internal sealed class MediaFoundationEngine : IPlayerEngine
 
     public bool CanShiftAudio => _spatial is not null;
 
+    /// <summary>
+    /// The session takes a rate and reports it back, but plays on at 1× (Marquee's source and
+    /// Windows' MP4 source alike, with or without Media Foundation's own audio), so the clock
+    /// stays at 1×.
+    /// </summary>
     public double Speed
     {
         get => _player.PlaybackSession.PlaybackRate;
@@ -225,35 +229,17 @@ internal sealed class MediaFoundationEngine : IPlayerEngine
             subtitleTracks = demuxer.Tracks.Where(t => t.Kind == TrackKind.Subtitle).ToList();
 
             // Audio Marquee plays itself through Spatial Sound, outside Media Foundation.
-            MediaTrack? spatialTrack = null;
-            Func<IAtmosDecoder>? decoder = null;
-            string? spatialLabel = null;
+            SpatialChoice? spatial = null;
             _audioRoute = null;
             if (!request.WithoutSound && request.Audio is int wanted && wanted < tracks.Count)
             {
-                var chosen = tracks[wanted];
-                if (request.PlayTrueHdAsObjects && chosen.CodecId == "A_TRUEHD")
-                {
-                    (spatialTrack, decoder, spatialLabel) = (chosen, () => new TrueHdAtmosDecoder(), "TrueHD Atmos objects");
-                }
-                else if (_settings.SurroundInSpatialSound && IsSurround(chosen.CodecId, chosen.Channels))
-                {
-                    var decision = await Task.Run(() => SpatialBeds.Decide(demuxer, chosen, AudioDeviceName, windowsDts));
-                    Log.Info($"Spatial Sound speakers for audio #{chosen.Number} ({chosen.CodecId}): {(decision.Use ? "yes" : "no")}, {decision.Reason}");
-                    if (decision.Use)
-                    {
-                        (spatialTrack, decoder, spatialLabel) = (chosen, () => new ChannelBedDecoder(chosen), $"{decision.Layout} as Spatial Sound speakers");
-                    }
-                    else
-                    {
-                        _audioRoute = $"Audio: through Windows ({decision.Reason})";
-                    }
-                }
+                (spatial, string? reason) = await Task.Run(() => SpatialChoice.For(demuxer, tracks[wanted], request.PlayTrueHdAsObjects, _settings, windowsDts, windowsDolby: true));
+                _audioRoute = reason is null ? null : $"Audio: through Windows ({reason})";
             }
 
             string reader = $"{demuxer.Container} reader";
             int? firstAudio = request.Audio is int ordinal && ordinal < tracks.Count ? tracks[ordinal].Number : null;
-            var demuxed = await Task.Run(() => DemuxerMediaSource.Open(demuxer, _settings.DolbyVision, windowsDts, spatialTrack?.Number,
+            var demuxed = await Task.Run(() => DemuxerMediaSource.Open(demuxer, _settings.DolbyVision, windowsDts, spatial?.Track.Number,
                 audio: !request.WithoutSound, firstAudioTrack: firstAudio));
             demuxed.Error += message => Log.Error($"{reader}: {message}");
             demuxed.Trace += message => Log.Info($"{reader}: {message}");
@@ -262,9 +248,9 @@ internal sealed class MediaFoundationEngine : IPlayerEngine
             Log.Info($"{reader}:\n  " + string.Join("\n  ", demuxed.Description));
             _demuxed = demuxed;
             _videoTrack = demuxer.Tracks.FirstOrDefault(t => t.Kind == TrackKind.Video);
-            if (spatialTrack is not null && decoder is not null)
+            if (spatial is not null)
             {
-                StartSpatial(location, demuxed, spatialTrack.Number, decoder());
+                StartSpatial(location, demuxed, spatial.Track.Number, spatial.Decoder());
             }
 
             _audio = tracks.Select((t, i) =>
@@ -279,7 +265,7 @@ internal sealed class MediaFoundationEngine : IPlayerEngine
             var dv = _videoTrack?.DolbyVision;
             _description = Format.Join("Media Foundation",
                 dv is not null && _settings.DolbyVision ? $"Dolby Vision P{dv.Profile}{(dv.Profile == 7 ? " → 8.1" : "")}" : null,
-                spatialLabel,
+                spatial?.Label,
                 request.WithoutSound ? "no sound" : null);
             _source = MediaSource.CreateFromMediaStreamSource(demuxed.Source);
         }
@@ -509,7 +495,7 @@ internal sealed class MediaFoundationEngine : IPlayerEngine
             return;
         }
 
-        bool wantsObjects = _request.PlayTrueHdAsObjects && _audio[ordinal].CodecId == "A_TRUEHD";
+        bool wantsObjects = _settings.TrueHdAtmosObjects && _audio[ordinal].Option.IsAtmos && _audio[ordinal].CodecId == "A_TRUEHD";
         int channels = _audio[ordinal].Channels is > 2 and var known ? known : 8;
         bool mayWantSpeakers = _settings.SurroundInSpatialSound && IsSurround(_audio[ordinal]) &&
                                (await Task.Run(() => SpatialBeds.OutputNeedsBeds(AudioDeviceName, channels))).Use;
@@ -530,7 +516,7 @@ internal sealed class MediaFoundationEngine : IPlayerEngine
         // Audio played through Spatial Sound is outside Media Foundation, so switching in or out
         // reopens; so does picking a track while playing without sound, which tries the output again.
         bool playing = IsPlaying;
-        await OpenAsync(_request with { Audio = ordinal, Start = Position, WithoutSound = false });
+        await OpenAsync(_request with { Audio = ordinal, Start = Position, WithoutSound = false, PlayTrueHdAsObjects = wantsObjects });
         if (playing)
         {
             Play();
@@ -717,8 +703,7 @@ internal sealed class MediaFoundationEngine : IPlayerEngine
         var lines = _item is null ? new List<string>() : MfDescribe.Playback(_player, _item).ToList();
         if (_spatial is { } spatial)
         {
-            var o = spatial.Output;
-            lines.Add($"Spatial Sound ({o.Device}): sync {o.SyncErrorMs:F1} ms, rate {o.Ratio:0.00000}, offset {o.OffsetMs} ms, {o.Resyncs} resyncs, {o.Underruns} underruns · {o.Info}");
+            lines.Add($"Spatial Sound {spatial.Summary}");
         }
         else if (_audioRoute is { } route)
         {
@@ -738,26 +723,23 @@ internal sealed class MediaFoundationEngine : IPlayerEngine
 
     private void StartSpatial(string location, DemuxerMediaSource demuxed, int track, IAtmosDecoder decoder)
     {
-        _spatial = new SpatialPlayback(location, track, decoder, _clock, AudioDeviceName);
+        _spatial = new SpatialPlayback(location, track, decoder, _clock.Now, AudioDeviceName);
         _spatial.Output.OffsetMs = _audioDelay;
         _spatial.Output.Muted = _player.IsMuted;
         _spatial.Output.Volume = (float)_player.Volume;
         _spatial.Failed += message => Log.Error($"Spatial Sound: {message}");
+        _spatial.Trace += message => Log.Info($"Spatial Sound: {message}");
         demuxed.Seeked += _spatial.OnSeeked;
         demuxed.StartGate = _spatial.WaitUntilReadyAsync;
     }
 
     /// <summary>The output picked in Settings, by name; null follows Windows' default, as Media Foundation does.</summary>
-    private string? AudioDeviceName => _settings.AudioDevice is { Length: > 0 } name ? name : null;
+    private string? AudioDeviceName => SpatialChoice.DeviceName(_settings);
 
     private static bool IsSurround((int? MfIndex, int? TrackNumber, TrackOption Option, string? CodecId, int Channels) track) =>
-        track.CodecId is { } codec && IsSurround(codec, track.Channels);
+        track.CodecId is { } codec && SpatialChoice.IsSurround(codec, track.Channels);
 
     private static bool IsDts(string? codecId) => codecId?.StartsWith("A_DTS", StringComparison.Ordinal) == true;
-
-    /// <summary>A track Marquee can decode with more than two channels, or an unknown count (TrueHD often says none).</summary>
-    private static bool IsSurround(string codecId, int channels) =>
-        FfmpegAudioDecoder.CanDecode(codecId) && channels is 0 or > 2;
 
     /// <summary>Follows the audio device chosen in Settings (by name), else Windows' default.</summary>
     private async Task MatchAudioDeviceAsync()
@@ -781,7 +763,12 @@ internal sealed class MediaFoundationEngine : IPlayerEngine
     private void CloseCurrent()
     {
         StopSubtitles();
-        _spatial?.Dispose();
+        if (_spatial is { } spatial)
+        {
+            Log.Info($"Spatial Sound stopped: {spatial.Summary}");
+            spatial.Dispose();
+        }
+
         _spatial = null;
         _player.Pause();
         _player.Source = null;

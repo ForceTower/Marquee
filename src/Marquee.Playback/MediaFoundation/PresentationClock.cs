@@ -2,9 +2,6 @@ using System.Diagnostics;
 
 namespace Marquee.Playback.MediaFoundation;
 
-/// <summary>Where the video is: media time and whether it's advancing.</summary>
-internal readonly record struct VideoClock(long Ticks, bool Playing);
-
 /// <summary>
 /// Media Foundation's presentation time, for whatever plays or draws outside Media Foundation in
 /// step with its video (TrueHD Atmos audio, subtitles). It follows <c>MediaPlaybackSession</c> and

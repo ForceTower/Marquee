@@ -3,7 +3,6 @@ using Marquee.Library;
 using Marquee.Playback;
 using Marquee.Playback.Interop;
 using Marquee.Playback.IO;
-using Marquee.Playback.MediaFoundation;
 using Marquee.Playback.SpatialAudio;
 using Marquee.Plex;
 using Marquee.Shell;
@@ -15,13 +14,17 @@ internal sealed record PlaybackPlan(PlaybackRequest Request, EngineMode Engine, 
 /// <summary>
 /// Decides what to play and how: which file, which audio and subtitle tracks, where to start,
 /// and which engine. Media Foundation is chosen only when it adds something mpv can't (real Dolby
-/// Vision, Atmos objects, DTS:X, surround as Spatial Sound speakers) and can show the chosen
-/// subtitles.
+/// Vision, DD+ Atmos objects, DTS:X objects) and can show the chosen subtitles. TrueHD Atmos
+/// objects and surround as Spatial Sound speakers play with either engine, since Marquee plays
+/// them itself.
 /// </summary>
 internal static class PlaybackPlanner
 {
     /// <summary>The <c>--subtitle N</c> test flag: the subtitle to start the next plan with, whatever the preferences say.</summary>
     public static int? StartSubtitle { get; set; }
+
+    /// <summary>The <c>--audio N</c> test flag: the audio track to start the next plan with, whatever the preferences say.</summary>
+    public static int? StartAudio { get; set; }
 
     /// <summary>The <c>--start SECONDS</c> test flag: where the next plan starts, whatever the resume point.</summary>
     public static TimeSpan? StartAt { get; set; }
@@ -45,10 +48,11 @@ internal static class PlaybackPlanner
         // For an episode the show's choice comes first. The player keeps episodes' choices with the
         // show, so one kept with the episode itself is older.
         var show = item is { Kind: ItemKind.Episode, ShowId: { } showId } ? ShowTrackPreferences.Load(showId) : null;
-        int? audio = (show?.Audio is { } audioChoice ? MatchAudio(streams, audioChoice) : null) ?? prefs.Audio ?? PickAudio(streams, settings);
+        int? audio = StartAudio ?? (show?.Audio is { } audioChoice ? MatchAudio(streams, audioChoice) : null) ?? prefs.Audio ?? PickAudio(streams, settings);
         var audioStream = streams.FirstOrDefault(s => s.Kind == StreamKind.Audio && s.Ordinal == audio);
         int? subtitle = StartSubtitle ?? PickSubtitle(streams, settings, prefs, show, audioStream);
         TimeSpan? testStart = StartAt;
+        StartAudio = null;
         StartSubtitle = null;
         StartAt = null;
 
@@ -83,14 +87,14 @@ internal static class PlaybackPlanner
         };
 
         bool automatic = engine is null or EngineMode.Automatic && settings.Engine == EngineMode.Automatic;
-        bool speakers = automatic && await SurroundNeedsSpeakersAsync(request, settings, audioStream);
+        bool dtsObjects = automatic && await DtsXObjectsAsync(settings, audioStream);
         var (chosen, note) = engine is { } forced and not EngineMode.Automatic
             ? (forced, null)
-            : Route(request, settings, audioStream, speakers);
+            : Route(request, settings, audioStream, dtsObjects);
         return new PlaybackPlan(request, chosen, note);
     }
 
-    private static (EngineMode, string?) Route(PlaybackRequest r, AppSettings settings, StreamInfo? audio, bool speakers)
+    private static (EngineMode, string?) Route(PlaybackRequest r, AppSettings settings, StreamInfo? audio, bool dtsObjects)
     {
         if (settings.Engine != EngineMode.Automatic)
         {
@@ -108,10 +112,8 @@ internal static class PlaybackPlanner
 
         // On a dual-layer Blu-ray the Dolby Vision configuration is on the enhancement layer's stream.
         bool dolbyVision = settings.DolbyVision && r.Streams.Any(s => s.Kind == StreamKind.Video && s.DoviProfile is 5 or 7 or 8);
-        bool objects = r.PlayTrueHdAsObjects || audio is { Codec: "eac3", IsAtmos: true };
-        bool dtsX = audio?.IsDtsX == true && StoreCodecRuntime.HasDtsDecoder;
-        bool mfAdds = dolbyVision || objects || dtsX || speakers;
-        if (!mfAdds)
+        bool dolbyObjects = audio is { Codec: "eac3", IsAtmos: true };
+        if (!dolbyVision && !dolbyObjects && !dtsObjects)
         {
             return (EngineMode.Mpv, null);
         }
@@ -120,31 +122,27 @@ internal static class PlaybackPlanner
         {
             return (EngineMode.Mpv, dolbyVision
                 ? "These subtitles play through mpv, so Dolby Vision is shown as HDR10."
-                : "These subtitles play through mpv, so the audio is mixed to stereo.");
+                : "These subtitles play through mpv, so the audio plays without its Atmos or DTS:X objects.");
         }
 
         return (EngineMode.MediaFoundation, null);
     }
 
     /// <summary>
-    /// Whether the chosen track is surround that the audio output would mix down to stereo while
-    /// Spatial Sound could place its channels: Media Foundation then plays it as Spatial Sound
-    /// speakers (mpv can't). Only for files Marquee demuxes itself, since the speakers are fed
-    /// from Marquee's own reader.
+    /// Whether the chosen track is DTS:X that DTS Sound Unbound's decoder can play as objects, which
+    /// needs a DTS spatial format on the output. Under any other (Dolby Atmos for Headphones, say)
+    /// that decoder plays its bed, which mpv plays just as well.
     /// </summary>
-    private static async Task<bool> SurroundNeedsSpeakersAsync(PlaybackRequest r, AppSettings settings, StreamInfo? audio)
+    private static async Task<bool> DtsXObjectsAsync(AppSettings settings, StreamInfo? audio)
     {
-        if (!settings.SurroundInSpatialSound || audio is not { Channels: > 2 } ||
-            audio.Codec is not ("eac3" or "ac3" or "aac" or "truehd" or "mlp" or "dca" or "dts" or "flac" or "opus") ||
-            !DemuxerMediaSource.Handles(r.Location))
+        if (audio?.IsDtsX != true || !StoreCodecRuntime.HasDtsDecoder)
         {
             return false;
         }
 
-        string? device = settings.AudioDevice is { Length: > 0 } name ? name : null;
-        var decision = await Task.Run(() => SpatialBeds.OutputNeedsBeds(device, audio.Channels ?? 6));
-        Log.Info($"Surround as Spatial Sound speakers: {(decision.Use ? "yes" : "no")}, {decision.Reason}");
-        return decision.Use;
+        bool dtsFormat = await Task.Run(() => SpatialBeds.DtsSpatialFormatOn(SpatialChoice.DeviceName(settings)));
+        Log.Info($"DTS:X objects: {(dtsFormat ? "yes, a DTS spatial format is on" : "no, the output's spatial format isn't a DTS one")}");
+        return dtsFormat;
     }
 
     /// <summary>

@@ -8,10 +8,10 @@ internal sealed record BedDecision(bool Use, string Reason, string? Layout = nul
 
 /// <summary>
 /// Decides when Marquee plays channel-based audio (5.1, 7.1) itself, as one static Spatial Sound
-/// object per speaker, rather than leaving it to Media Foundation.
+/// object per speaker, rather than leaving it to the engine (Media Foundation or mpv).
 ///
-/// A headset endpoint with Dolby Atmos for Headphones or Windows Sonic on typically runs a stereo
-/// mix format and refuses 5.1 and 7.1 in shared mode, so Windows' decoders and renderer mix
+/// A headset endpoint with Dolby Atmos for Headphones or Windows Sonic on can run a stereo mix
+/// format and refuse 5.1 and 7.1 in shared mode, so Windows' decoders and renderer, or mpv, mix
 /// channel audio down to stereo before the spatial renderer sees it; only object audio reaches it.
 /// Static objects don't go through that mix, so each channel is placed as its speaker.
 /// </summary>
@@ -20,9 +20,13 @@ internal static class SpatialBeds
     /// <summary>The track's real layout, from decoding its first frames.</summary>
     private sealed record Layout(int Channels, ulong Mask, int SampleRate, bool HasObjects);
 
-    /// <param name="deviceName">The output Media Foundation plays on, by name; null is Windows' default.</param>
+    /// <param name="deviceName">The output the engine plays on, by name; null is Windows' default.</param>
     /// <param name="windowsDts">DTS goes to DTS Sound Unbound's decoder, which can output DTS:X objects.</param>
-    public static BedDecision Decide(IDemuxer demuxer, MediaTrack track, string? deviceName, bool windowsDts)
+    /// <param name="windowsDolby">
+    /// DD+ goes to Windows' Dolby decoder, which renders DD+ Atmos as objects (Media Foundation).
+    /// Without it (mpv), DD+ Atmos is only its channel bed, like any other DD+.
+    /// </param>
+    public static BedDecision Decide(IDemuxer demuxer, MediaTrack track, string? deviceName, bool windowsDts, bool windowsDolby = true)
     {
         if (!FfmpegAudioDecoder.CanDecode(track.CodecId))
         {
@@ -55,7 +59,7 @@ internal static class SpatialBeds
             return new(false, $"{layout.SampleRate} Hz; Spatial Sound plays 48 kHz");
         }
 
-        if (layout.HasObjects && track.CodecId == "A_EAC3")
+        if (layout.HasObjects && track.CodecId == "A_EAC3" && windowsDolby)
         {
             return new(false, "DD+ Atmos: Windows' Dolby decoder renders its objects");
         }
@@ -83,6 +87,22 @@ internal static class SpatialBeds
     /// </summary>
     public static BedDecision OutputNeedsBeds(string? deviceName, int channels, ulong mask = 0) =>
         CheckOutput(deviceName, channels, mask).Decision;
+
+    /// <summary>
+    /// Whether the output's spatial format is a DTS one (Headphone:X, DTS:X), the only kind DTS
+    /// Sound Unbound's decoder sends DTS:X objects to; under any other, DTS:X plays as its bed.
+    /// </summary>
+    public static bool DtsSpatialFormatOn(string? deviceName)
+    {
+        try
+        {
+            return SpatialAudioNative.DescribeOutput(deviceName, 8, 0x63F)?.DtsSpatialFormat == true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
 
     private static (BedDecision Decision, SpatialAudioNative.OutputInfo? Output) CheckOutput(string? deviceName, int channels, ulong mask)
     {

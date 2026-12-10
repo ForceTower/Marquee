@@ -37,6 +37,9 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
     /// <summary>Set by <c>--mute</c> for unattended tests.</summary>
     public static bool StartMuted { get; set; }
 
+    /// <summary>Set by <c>--speed X</c> for unattended tests.</summary>
+    public static double StartSpeed { get; set; } = 1;
+
     /// <summary>False for test runs (<c>--start</c>), which leave watch progress in the library and on Plex alone.</summary>
     public static bool ReportsProgress { get; set; } = true;
 
@@ -112,6 +115,7 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
         };
         _vm.Volume = _settings.Volume;
         _vm.IsMuted = StartMuted;
+        _vm.Speed = StartSpeed;
         _vm.AudioDelayMs = _settings.AtmosLipSyncMs;
 
         _tick = DispatcherQueue.CreateTimer();
@@ -309,6 +313,11 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
             if (generation != _openGeneration)
             {
                 return;
+            }
+
+            if (engine.Speed != _vm.Speed)
+            {
+                engine.Speed = _vm.Speed;
             }
 
             engine.Play();
@@ -802,6 +811,11 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
             if (engine == _mpv && _mpvNoSound)
             {
                 Log.Info($"Audio output changed to {device}; mpv tries sound again");
+                await _mpv.RetryAudioAsync(_request?.Audio);
+            }
+            else if (engine == _mpv && _mpv.OutputMatters && _settings.AudioDevice is not { Length: > 0 })
+            {
+                Log.Info($"Audio output changed to {device}; deciding again how mpv's audio plays");
                 await _mpv.RetryAudioAsync(_request?.Audio);
             }
             else if (engine == _mf && engine.PlaysWithoutSound)
@@ -1418,6 +1432,11 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
         if (_engine is { } engine)
         {
             engine.Speed = speed;
+            if (engine.Kind == EngineMode.MediaFoundation && speed != 1)
+            {
+                // Media Foundation takes the rate and reports it back, but plays on at 1×.
+                ShowMessage("Playback speed works with mpv (Switch engine in playback settings)");
+            }
         }
     }
 

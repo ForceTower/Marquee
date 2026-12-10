@@ -40,6 +40,9 @@ internal sealed class AtmosStream
 
     public AtmosElement[]? Layout { get; private set; }
     public long Written { get { lock (_gate) { return _written; } } }
+
+    /// <summary>The oldest sample still in the buffer.</summary>
+    public long Oldest { get { lock (_gate) { return Math.Max(0, _written - Capacity); } } }
     public bool HasBase { get { lock (_gate) { return _baseTicks >= 0; } } }
     public int Generation { get; private set; }
 
@@ -137,6 +140,43 @@ internal sealed class AtmosStream
             }
 
             return frames * ratio;
+        }
+    }
+
+    /// <summary>
+    /// Copies <paramref name="count"/> samples per element from absolute position
+    /// <paramref name="start"/>; positions not decoded (or already overwritten) read as silence.
+    /// Returns whether any position past the start of the timeline wasn't decoded yet.
+    /// </summary>
+    public bool Copy(long start, int count, float[][] output)
+    {
+        lock (_gate)
+        {
+            long oldest = Math.Max(0, _written - Capacity);
+            long from = Math.Clamp(start, oldest, _written);
+            long to = Math.Clamp(start + count, oldest, _written);
+            for (int e = 0; e < output.Length; e++)
+            {
+                var target = output[e].AsSpan(0, count);
+                if (e >= _pcm.Length || to <= from)
+                {
+                    target.Clear();
+                    continue;
+                }
+
+                target[..(int)(from - start)].Clear();
+                for (long i = from; i < to;)
+                {
+                    int at = (int)(i % Capacity);
+                    int run = (int)Math.Min(to - i, Capacity - at);
+                    _pcm[e].AsSpan(at, run).CopyTo(target[(int)(i - start)..]);
+                    i += run;
+                }
+
+                target[(int)(to - start)..].Clear();
+            }
+
+            return start + count > _written && start + count > 0;
         }
     }
 

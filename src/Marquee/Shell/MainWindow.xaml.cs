@@ -106,8 +106,9 @@ public sealed partial class MainWindow : Window
     /// <summary>
     /// <c>--page home|movies|shows|sources|settings</c>, <c>--open "title"</c> (detail page of the
     /// best search match) and <c>--play "title"</c> (resumes it). Before <c>--play</c>:
-    /// <c>--subtitle N</c> starts with that subtitle ordinal whatever the preferences say, and
-    /// <c>--start SECONDS</c> starts there and leaves watch progress alone. For testing without clicking.
+    /// <c>--audio N</c> and <c>--subtitle N</c> start with that audio or subtitle ordinal whatever
+    /// the preferences say, <c>--speed X</c> plays at that speed, and <c>--start SECONDS</c> starts
+    /// there and leaves watch progress alone. For testing without clicking.
     /// </summary>
     private void RunStartupArguments(string[] args)
     {
@@ -120,8 +121,14 @@ public sealed partial class MainWindow : Window
                 case "--page":
                     Navigate(args[i + 1]);
                     break;
+                case "--audio" when int.TryParse(args[i + 1], out int audio):
+                    Player.PlaybackPlanner.StartAudio = audio;
+                    break;
                 case "--subtitle" when int.TryParse(args[i + 1], out int subtitle):
                     Player.PlaybackPlanner.StartSubtitle = subtitle;
+                    break;
+                case "--speed" when double.TryParse(args[i + 1], System.Globalization.CultureInfo.InvariantCulture, out double speed):
+                    Player.PlayerView.StartSpeed = speed;
                     break;
                 case "--start" when double.TryParse(args[i + 1], System.Globalization.CultureInfo.InvariantCulture, out double seconds):
                     Player.PlaybackPlanner.StartAt = TimeSpan.FromSeconds(seconds);

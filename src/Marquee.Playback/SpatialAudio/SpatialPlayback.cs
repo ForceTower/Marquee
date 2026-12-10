@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using Marquee.Playback.Demuxing;
-using Marquee.Playback.MediaFoundation;
 
 namespace Marquee.Playback.SpatialAudio;
 
@@ -15,11 +14,12 @@ internal interface IAtmosDecoder : IDisposable
 }
 
 /// <summary>
-/// Plays an audio track through Windows Spatial Sound alongside video that Media Foundation renders
-/// on its own: TrueHD Atmos as objects (<see cref="TrueHdAtmosDecoder"/>), or channel-based audio
-/// as one static object per speaker (<see cref="ChannelBedDecoder"/>). A decode thread reads the
-/// track through its own demuxer into an <see cref="AtmosStream"/>, and
-/// <see cref="SpatialAtmosOutput"/> renders it locked to the video's <see cref="PresentationClock"/>.
+/// Plays an audio track through Windows Spatial Sound alongside video that an engine renders on its
+/// own (Media Foundation or mpv): TrueHD Atmos as objects (<see cref="TrueHdAtmosDecoder"/>), or
+/// channel-based audio as one static object per speaker (<see cref="ChannelBedDecoder"/>). A decode
+/// thread reads the track through its own demuxer into an <see cref="AtmosStream"/>, and
+/// <see cref="SpatialAtmosOutput"/> renders it locked to the video's clock
+/// (<see cref="MediaFoundation.PresentationClock"/> or <see cref="Mpv.MpvClock"/>).
 ///
 /// TrueHD can only start decoding at a major sync (up to ~107 ms apart) and object positions arrive
 /// every ~32 ms, so after a seek decoding starts <see cref="PreRoll"/> early; the audio before the
@@ -35,6 +35,7 @@ internal sealed class SpatialPlayback : IDisposable
     private readonly IDemuxer _demuxer;
     private readonly int _track;
     private readonly IAtmosDecoder _decoder;
+    private readonly Func<VideoClock> _clock;
     private readonly AtmosStream _stream = new();
     private readonly SpatialAtmosOutput _output;
     private readonly Thread _thread;
@@ -49,21 +50,28 @@ internal sealed class SpatialPlayback : IDisposable
     public SpatialAtmosOutput Output => _output;
     public int DecodedChunks { get; private set; }
 
+    /// <summary>How the output is doing, in one line, for statistics and the log.</summary>
+    public string Summary =>
+        $"({_output.Device ?? "no output yet"}): sync {_output.SyncErrorMs:F1} ms, rate {_output.Ratio:0.00000}, offset {_output.OffsetMs} ms, " +
+        $"{_output.Resyncs} resyncs, {_output.Underruns} underruns · {_output.Info}";
+
     public event Action<string>? Failed;
     public event Action<string>? Trace;
 
     /// <param name="clock">
-    /// The video's clock. Its owner feeds it the video's seeks and state; wire its
-    /// <see cref="PresentationClock.OnSeeked"/> before this instance's <see cref="OnSeeked"/>.
+    /// The video's clock. Its owner feeds it the video's seeks and state; with a
+    /// <see cref="MediaFoundation.PresentationClock"/>, wire its <c>OnSeeked</c> before this
+    /// instance's <see cref="OnSeeked"/>.
     /// </param>
     /// <param name="deviceName">The output to play on, by name; null (or not found) is Windows' default.</param>
-    public SpatialPlayback(string path, int track, IAtmosDecoder decoder, PresentationClock clock, string? deviceName = null)
+    public SpatialPlayback(string path, int track, IAtmosDecoder decoder, Func<VideoClock> clock, string? deviceName = null)
     {
         _demuxer = Demuxer.Open(path, 64 * 1024);
         _demuxer.Expose(track, active: true);
         _track = track;
         _decoder = decoder;
-        _output = new SpatialAtmosOutput(_stream, clock.Now, deviceName);
+        _clock = clock;
+        _output = new SpatialAtmosOutput(_stream, clock, deviceName);
         _output.Failed += message => Failed?.Invoke(message);
         _output.Trace += message => Trace?.Invoke(message);
         _thread = new Thread(DecodeLoop) { IsBackground = true, Name = "Spatial audio decode" };
@@ -83,6 +91,25 @@ internal sealed class SpatialPlayback : IDisposable
         }
 
         _stream.Reset();
+    }
+
+    /// <summary>
+    /// Whether audio at <paramref name="position"/> is decoded, or about to be: it's in the buffer
+    /// or just past it, or near where decoding last restarted. Otherwise the video has jumped
+    /// somewhere this playback wasn't told about, and it needs <see cref="OnSeeked"/>.
+    /// </summary>
+    public bool Covers(TimeSpan position)
+    {
+        lock (_seekLock)
+        {
+            if (Math.Abs((position - _startPoint).TotalSeconds) < 1)
+            {
+                return true;
+            }
+        }
+
+        double sample = _stream.SampleAt(position.Ticks);
+        return !double.IsNaN(sample) && sample >= _stream.Oldest && sample <= _stream.Written + AtmosStream.SampleRate / 2;
     }
 
     /// <summary>Completes once audio reaching a little past the latest start point has been decoded.</summary>
@@ -187,7 +214,7 @@ internal sealed class SpatialPlayback : IDisposable
             reference = _stream.SampleAt(start.Ticks);
         }
 
-        return _stream.Written - reference > DecodeAheadSeconds * AtmosStream.SampleRate;
+        return _stream.Written - reference > DecodeAheadSeconds * AtmosStream.SampleRate * Math.Max(1, _clock().Rate);
     }
 
     private void SignalIfReady()

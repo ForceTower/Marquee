@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using Marquee.Playback.MediaFoundation;
 
 namespace Marquee.Playback.Subtitles;
 

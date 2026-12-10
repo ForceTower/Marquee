@@ -178,6 +178,34 @@ engines. `spike/EngineSpike` remains the engine test harness. Engine work proven
     at the position on screen, then resyncs past the damage.
   - With the setting off, the error shows as before. A file Media Foundation plays (8-bit H.264;
     a DV P7 remux over Plex in automatic routing) stays on Media Foundation.
+- **Spatial Sound beside mpv's video** (2026-12-10): TrueHD Atmos objects and surround as Spatial
+  Sound speakers now play with mpv too, so a file without Dolby Vision gets mpv's picture
+  (libplacebo scaling, debanding, tone mapping) and its objects or speakers.
+  - **How:** mpv plays the same track to its null audio output (`ao=null`) and times the video
+    against it as usual. `MpvClock` polls that silent output's `audio-pts`, and Marquee's
+    `SpatialPlayback` follows it, as it follows Media Foundation's clock.
+  - **Starts and seeks:** mpv is held paused until the audio is decoded, as Media Foundation's
+    start gate does.
+  - **Routing:** Media Foundation now only gets what only it can do: real Dolby Vision, DD+ Atmos
+    objects, and DTS:X objects (only when a DTS spatial format is on). A 1080p SDR remux with
+    DTS:X used to go to Media Foundation, which under Dolby Atmos for Headphones only plays its
+    7.1 bed; it now goes to mpv.
+  - **Checked in the app**, muted, over Plex direct play, on an HDR10 UHD remux with TrueHD
+    Atmos (13 objects):
+    - The audio was audible 1–3 ms after the first frame, with mpv held 75–390 ms for it.
+    - Over 40 s the sync error stayed under 1 ms, with no underruns.
+    - Seeks, pause, switching to a dub that plays through mpv and back, and 1.25×, 1.5× and 2×
+      all stayed in sync. mpv's output went null → WASAPI 7.1 → null.
+    - With the output forced to refuse the layout: an AC-3 5.1 and the DTS:X remux's 7.1 bed
+      played as 6 and 8 speakers, within 0.1 ms.
+    - Not yet heard by ear, and lip sync not judged on the display.
+- **Playback speed for Spatial Sound** (2026-12-10): audio Marquee plays itself follows the
+  clock's rate and is time-stretched (`TimeStretch`, WSOLA across all elements), so it keeps its
+  pitch. On sine tests the pitch held from 0.5× to 2× with clean splices.
+  - Media Foundation itself ignores the speed: the session reports the rate it was given and
+    plays on at 1×. That holds for Marquee's source and Windows' MP4 source alike, with or without
+    its own audio, and `MaxSupportedPlaybackRate` and the legacy `MediaPlayer.PlaybackRate`
+    change nothing. The player says speed works with mpv.
 
 Next: nothing is queued. Still open from above: dual-layer Dolby Vision from a real disc's M2TS,
 and night mode (parked).
@@ -209,9 +237,10 @@ and night mode (parked).
   Local artwork next to the files beats TMDB's.
 - **Player:** `Player/PlaybackPlanner` picks the version, audio (preferred language → Atmos →
   lossless → channels), subtitles (off / forced-only / always), resume point and engine.
-  Automatic routing uses Media Foundation only when it adds something (real DV, Atmos objects,
-  DTS:X, surround as Spatial Sound speakers), plays the container (MKV, MP4, MPEG-TS) and can show
-  the chosen subtitles.
+  Automatic routing uses Media Foundation only when it adds something (real DV, DD+ Atmos
+  objects, DTS:X objects under a DTS spatial format), plays the container (MKV, MP4, MPEG-TS) and
+  can show the chosen subtitles. TrueHD Atmos objects and surround as speakers play with either
+  engine (`Player/SpatialChoice` decides for both).
   - **Fallback to mpv** (`PlayerView.FallBackToMpvAsync`): it covers three Media Foundation
     failures, each followed by a message saying mpv plays the file (and Dolby Vision shows as HDR10):
     - `OpenAsync` throws.
@@ -537,6 +566,7 @@ and night mode (parked).
     - `SpatialPlayback` reads the TrueHD track through its own demuxer on a decode thread.
     - Media Foundation gets a video-only `MediaStreamSource`, opened with
       `DemuxerMediaSource.Open(…, externalAudioTrack)`.
+    - mpv plays the track to `ao=null` instead (below).
     - Decoded audio goes into `AtmosStream`, a 4 s ring buffer anchored to the first packet's media
       time.
     - `SpatialAtmosOutput` sends static bed channels to static objects and everything else to
@@ -547,6 +577,27 @@ and night mode (parked).
     and the output extrapolates between samples. Drift is absorbed by resampling up to ±0.3%;
     anything over 40 ms is a hard jump. Output latency is estimated at 40 ms, and `[` / `]` shift
     lip-sync by 10 ms.
+  - **Speed:** the clock carries a rate. The output reads at that rate and, away from 1×,
+    time-stretches every element with the same cuts (`TimeStretch`), so the pitch stays. Only
+    mpv's clock moves at another speed (Media Foundation's plays on at 1×).
+  - **Beside mpv** (`Mpv/MpvClock`, `MpvEngine`):
+    - mpv decodes the same track to `ao=null`, so its own A/V sync times the video as usual, and
+      `audio-pts`, what that silent output is playing now, is the clock. It's within about 1 ms of
+      a straight line, stops while paused, buffering or seeking, and moves at the speed (with
+      display-resample's correction).
+    - It's polled every 15 ms on a thread of its own, so the audio thread never waits on mpv's core
+      lock.
+    - `ao` is set back to mpv.conf's for tracks mpv plays itself, and `ao-reload` switches it
+      mid-file. mpv's `audio-delay` stays 0 meanwhile, and the lip-sync shift goes to Marquee's
+      output.
+    - On a seek, mpv is paused, the clock stopped at once (`MpvClock.Stop`, so a poll from before
+      the pause can't restart it), and `SpatialPlayback.OnSeeked` decodes from there. mpv is
+      released when the audio is ready, at most 1.5 s later.
+    - A restart Marquee didn't ask for (stepping back frame by frame), or any position outside the
+      decoded audio (checked every second), seeks the audio there (`SpatialPlayback.Covers`).
+    - The log notes each hard resync during playback (how far off, and how long since the output's
+      last pass), each jump in `audio-pts` over 20 ms, and any stop mpv makes by itself. One
+      unattended run had 5 unexplained resyncs in 3 minutes; later runs had none.
   - **Starts and seeks:** audio is audible within about 1 ms of the first video frame. TrueHD can
     only start decoding at a major sync (≤ about 107 ms apart), and positions arrive every 32 ms.
     - `SpatialPlayback` has its own demuxer with a 64 KB buffer, so skipped video blocks don't
@@ -566,24 +617,28 @@ and night mode (parked).
     shared-mode mix format is stereo and `IsFormatSupported` refuses 5.1/7.1. Windows then mixes
     channel audio to stereo before the spatial renderer, in any player. Static objects bypass that
     mix, one per speaker.
-  - **When:** `SpatialBeds.Decide` runs when the MF engine opens a track (and
-    `OutputNeedsBeds` when the planner routes). It says yes when all of these hold:
+  - **When:** `SpatialBeds.Decide` runs when either engine opens a track (mpv checks
+    `OutputNeedsBeds` first, so the file isn't opened when the output takes the layout). It says
+    yes when all of these hold:
     - FFmpeg decodes the track, and its first frames show more than 2 channels at 48 kHz.
-    - It isn't DD+ JOC, which Windows' decoder renders as objects.
+    - It isn't DD+ JOC in Media Foundation, where Windows' decoder renders it as objects. In mpv,
+      DD+ JOC is its bed like any other DD+.
     - The output has Spatial Sound on and refuses the layout as is.
-    - For DTS with Sound Unbound, no DTS spatial format is active.
+    - For DTS with Sound Unbound in Media Foundation, no DTS spatial format is active.
   - **Playback:** `ChannelBedDecoder` turns FFmpeg's frames into one bed element per channel,
     labelled from FFmpeg's channel mask, for `SpatialPlayback` and `SpatialAtmosOutput`. That's the
     same pipeline, clock, start gate and lip-sync shift as TrueHD Atmos.
     - A 5.1 with back channels and no side ones uses the side objects, as Windows' 5.1 does.
     - Tops and wides become dynamic objects at their nominal positions.
-  - **Routing:** the planner sends such a file to Media Foundation only if Marquee demuxes it (MKV,
-    MPEG-TS). MP4 stays with Windows' source, so its surround still mixes down. mpv can't hand out
-    decoded audio, so files only mpv plays stay stereo.
+  - **Routing:** no engine is needed for it. Media Foundation does it for MKV and MPEG-TS (MP4
+    stays with Windows' source, so its surround mixes down there). mpv does it for anything
+    Marquee's readers open (MKV, or libavformat's containers), the track read beside mpv as
+    TrueHD Atmos is.
   - **Engine changes:**
-    - Picking a track that may want speakers, or leaving them, reopens at the same position.
-    - So does a change of Windows' default output while the track is surround (unless Settings
-      names a device).
+    - In Media Foundation, picking a track that may want speakers, or leaving them, reopens at the
+      same position. mpv switches in place, held for the audio.
+    - A change of Windows' default output while the track is surround decides again (unless
+      Settings names a device): Media Foundation reopens, mpv switches in place.
     - The statistics say how the audio plays and why.
 - **Audio trace** (`SpatialAudio/AudioClientTrace`, the spike's `--audio-trace`) patches the
   vtables of AudioSes' `IAudioClient` (Initialize, IsFormatSupported, InitializeSharedAudioStream)
@@ -620,7 +675,7 @@ src/Marquee/              The app (WinUI 3)
   Themes/                 Palette (overrides WinUI resources), styles, Generic.xaml
   Assets/                 App icon (generated by tools/make-icon.ps1)
 src/Marquee.Playback/     Engine library shared by the app and the spike
-  Mpv/                    libmpv P/Invoke and player wrapper
+  Mpv/                    libmpv P/Invoke, player wrapper, the clock Spatial Sound follows beside mpv
   MediaFoundation/        The MediaStreamSource over Marquee's demuxers, MF diagnostics, the Atmos
                           probe, the presentation clock
   Demuxing/               IDemuxer and its track model, the reader factory, libavformat's demuxer
@@ -662,9 +717,14 @@ spike/EngineSpike/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64/EngineSpike.
 
 - App test flags: `--page home|movies|shows|sources|settings`, `--open "title"` (detail page of
   the best search match), `--play "title"` (resumes it, or a show's next episode), `--mute`.
-  Before `--play`: `--subtitle N` starts with that subtitle ordinal whatever the preferences say,
-  and `--start SECONDS` starts there and stops progress reporting, so a test run doesn't move the
-  resume point in the library or on Plex.
+  Before `--play`: `--audio N` and `--subtitle N` start with that audio or subtitle ordinal
+  whatever the preferences say, `--speed X` plays at that speed, and `--start SECONDS` starts
+  there and stops progress reporting, so a test run doesn't move the resume point in the library
+  or on Plex.
+- Unattended app runs: closing the main window (`Process.CloseMainWindow()`) closes the player
+  properly, and Spatial Sound playback logs a summary as it stops (`Spatial Sound stopped: … sync,
+  resyncs, underruns`). Keys sent with `SendKeys` after `SetForegroundWindow` are often lost:
+  Windows refuses the focus change to a background process.
 - Seeing the app without clicking: `PrintWindow(hwnd, …, PW_RENDERFULLCONTENT)` captures the main
   window from a **DPI-aware** process (a DPI-unaware one gets a virtualized, cropped rect). It
   doesn't include the mpv overlay window; capture the screen region for that.
@@ -783,6 +843,12 @@ the media server's address, audio endpoint names. What the code assumes about an
   shows them grey too; that isn't a palette bug.
 - A WEB-DL MKV usually carries a "Forced" text track with only a handful of events (signs, foreign
   dialogue), so a forced track that renders nothing at a given minute is normal.
+- Media Foundation's `MediaPlaybackSession.PlaybackRate` is accepted and read back, but playback
+  stays at 1× in this app, whatever the source. Don't trust the reported rate; measure the position.
+- mpv with `ao=null` still decodes the audio and times the video against it; `audio-pts` is then a
+  clean clock for audio played elsewhere. `ao` can be a `loadfile` per-file option or a property
+  (with `ao-reload` mid-file). While mpv seeks, `audio-pts` is unavailable and `time-pos` already
+  reports the target.
 - libmpv's defaults differ from mpv.exe: no config, OSC or input bindings unless they're set before
   `mpv_initialize`. mpv.conf loads *during* `mpv_initialize`, so the app sets its own settings as
   properties afterwards to win over it.
