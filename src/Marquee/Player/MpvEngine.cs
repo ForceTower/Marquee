@@ -529,7 +529,8 @@ internal sealed class MpvEngine : IPlayerEngine
     /// <summary>
     /// Whether audio track <paramref name="ordinal"/> plays through Spatial Sound, read through
     /// Marquee's own demuxer. Surround is only checked when the output looks like it would mix the
-    /// track down, which saves opening the file in the usual case.
+    /// track down, which saves opening the file in the usual case. DTS:X is always decoded to
+    /// check, since its 7.1.4 says 7.1 until it's decoded.
     /// </summary>
     private async Task<SpatialChoice?> ChooseSpatialAsync(PlaybackRequest request, int? ordinal, bool objects)
     {
@@ -539,7 +540,7 @@ internal sealed class MpvEngine : IPlayerEngine
         }
 
         var stream = request.Streams.FirstOrDefault(s => s.Kind == StreamKind.Audio && s.Ordinal == wanted);
-        if (!objects)
+        if (!objects && stream is not { IsDtsX: true })
         {
             if (!_settings.SurroundInSpatialSound || stream is not null && !SpatialChoice.IsSurround(stream))
             {

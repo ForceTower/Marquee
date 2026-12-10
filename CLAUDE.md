@@ -199,6 +199,24 @@ engines. `spike/EngineSpike` remains the engine test harness. Engine work proven
     - With the output forced to refuse the layout: an AC-3 5.1 and the DTS:X remux's 7.1 bed
       played as 6 and 8 speakers, within 0.1 ms.
     - Not yet heard by ear, and lip sync not judged on the display.
+- **DTS:X as 7.1.4 through Spatial Sound** (2026-12-10): FFmpeg's master build decodes a DTS:X
+  track's 7.1.4 (four height channels), and Marquee plays it as 12 Spatial Sound speakers, the
+  heights as overhead objects, beside either engine's video.
+  - **Before,** a 1080p SDR remux with DTS:X played in mpv, whose FFmpeg decoded 7.1.4. mpv then
+    remixed it to mpv.conf's 7.1. Measured with swresample: the top fronts are folded into front
+    left/right at −3 dB, and the top backs are dropped entirely.
+  - **Checked in the app:**
+    - That remux, beside mpv: 12 elements (8 static, 4 dynamic), sync 0.0 ms over 24 s.
+    - A DV P8 remux with DTS:X, beside Media Foundation, so Dolby Vision stays: the same, instead
+      of DTS Sound Unbound's 7.1.
+    - The headset's endpoint reports that it takes 7.1.4 in shared mode. Marquee still plays the
+      heights itself, since mpv.conf's `audio-channels=7.1` would fold them.
+  - **The new FFmpeg, regression-checked:**
+    - Seek previews on DV P5 (reshaping through FFmpeg's RPU structs) and on a UHD M2TS.
+    - Subtitles: MP4 tx3g, MKV PGS and M2TS PGS.
+    - DV P7 RPU info.
+    - Media Foundation playback of the M2TS (TrueHD decoded by FFmpeg), and of DTS:X forced
+      through FFmpeg (`--ffmpeg-dts`), which hands Media Foundation 12-channel float PCM and plays.
 - **Playback speed for Spatial Sound** (2026-12-10): audio Marquee plays itself follows the
   clock's rate and is time-stretched (`TimeStretch`, WSOLA across all elements), so it keeps its
   pitch. On sine tests the pitch held from 0.5× to 2× with clean splices.
@@ -520,10 +538,14 @@ and night mode (parked).
       `ad-lavc-ac3drc=0`). `HasObjects` reads the profile FFmpeg sets after the first frame: DD+
       JOC, TrueHD Atmos, DTS:X.
     - Bindings: FFmpeg.AutoGen 9.0.1.1.
-    - Libraries: BtbN's LGPL shared 9.0 build (`avcodec-63`, `avformat-63`, `avutil-61`,
-      `swresample-7`), fetched by `tools/fetch-ffmpeg.ps1` into `lib/ffmpeg/`. libavformat is for
-      MPEG-TS and MP4 subtitles; `FfmpegLibraries` loads them.
-    - The package version must match the FFmpeg branch; check `ffmpeg.LibraryVersionMap`.
+    - Libraries: a BtbN LGPL shared **master** build, pinned by its autobuild release in
+      `tools/fetch-ffmpeg.ps1`, which fetches it into `lib/ffmpeg/`. libavformat is for MPEG-TS and
+      MP4 subtitles; `FfmpegLibraries` loads them.
+      - Master because it decodes DTS:X as 7.1.4 (12 channels). Releases 9.0 and 9.1 decode only
+        the 7.1, as FFmpeg 8 did. mpv's own FFmpeg, also master, gets 7.1.4 too.
+      - Its libraries keep 9.0's majors (`avcodec-63`, `avformat-63`, `avutil-61`, `swresample-7`),
+        which is what the bindings need (`ffmpeg.LibraryVersionMap`). The script refuses a build
+        whose majors moved on. BtbN prunes old autobuilds, so pin a newer one when it's gone.
     - These libraries are separate from the FFmpeg statically linked inside libmpv.
 - **Preview pictures** (`Previews/`): `FrameThumbnailer` decodes keyframes with libavcodec through
   a demuxer of its own, so playback isn't disturbed.
@@ -623,8 +645,12 @@ and night mode (parked).
     - FFmpeg decodes the track, and its first frames show more than 2 channels at 48 kHz.
     - It isn't DD+ JOC in Media Foundation, where Windows' decoder renders it as objects. In mpv,
       DD+ JOC is its bed like any other DD+.
-    - The output has Spatial Sound on and refuses the layout as is.
+    - The output has Spatial Sound on and refuses the layout as is, or the layout has height
+      channels (DTS:X's 7.1.4), whatever the output takes. Heights only survive as objects: mpv
+      remixes 7.1.4 to mpv.conf's 7.1, and DTS Sound Unbound's decoder hands over 7.1 PCM.
     - For DTS with Sound Unbound in Media Foundation, no DTS spatial format is active.
+    - DTS:X says 7.1 until it's decoded, so mpv always decodes its first frames to check, rather
+      than asking the output about 7.1 first.
   - **Playback:** `ChannelBedDecoder` turns FFmpeg's frames into one bed element per channel,
     labelled from FFmpeg's channel mask, for `SpatialPlayback` and `SpatialAtmosOutput`. That's the
     same pipeline, clock, start gate and lip-sync shift as TrueHD Atmos.
@@ -845,6 +871,10 @@ the media server's address, audio endpoint names. What the code assumes about an
   dialogue), so a forced track that renders nothing at a given minute is normal.
 - Media Foundation's `MediaPlaybackSession.PlaybackRate` is accepted and read back, but playback
   stays at 1× in this app, whatever the source. Don't trust the reported rate; measure the position.
+- libswresample remixing 7.1.4 to 7.1 (what mpv does under `audio-channels=7.1`) folds the top
+  fronts into front left/right at −3 dB and drops the top backs: they're silent.
+- Plex and the container call a DTS:X track 7.1; only decoding shows its 7.1.4, and only with a
+  recent enough FFmpeg (master after 9.1).
 - mpv with `ao=null` still decodes the audio and times the video against it; `audio-pts` is then a
   clean clock for audio played elsewhere. `ao` can be a `loadfile` per-file option or a property
   (with `ao-reload` mid-file). While mpv seeks, `audio-pts` is unavailable and `time-pos` already

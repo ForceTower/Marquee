@@ -497,8 +497,9 @@ internal sealed class MediaFoundationEngine : IPlayerEngine
 
         bool wantsObjects = _settings.TrueHdAtmosObjects && _audio[ordinal].Option.IsAtmos && _audio[ordinal].CodecId == "A_TRUEHD";
         int channels = _audio[ordinal].Channels is > 2 and var known ? known : 8;
+        bool dtsX = _request.Streams.Any(s => s.Kind == StreamKind.Audio && s.Ordinal == ordinal && s.IsDtsX);
         bool mayWantSpeakers = _settings.SurroundInSpatialSound && IsSurround(_audio[ordinal]) &&
-                               (await Task.Run(() => SpatialBeds.OutputNeedsBeds(AudioDeviceName, channels))).Use;
+                               (dtsX || (await Task.Run(() => SpatialBeds.OutputNeedsBeds(AudioDeviceName, channels))).Use);
 
         // DTS Sound Unbound's decoder fails when playback switches into a DTS:X track mid-stream,
         // so a switch into or out of DTS reopens with the track picked from the start.

@@ -64,8 +64,11 @@ internal static class SpatialBeds
             return new(false, "DD+ Atmos: Windows' Dolby decoder renders its objects");
         }
 
+        // Height channels (DTS:X's 7.1.4) reach the spatial renderer only as objects: mpv mixes them
+        // into 7.1 (dropping the back pair), and so does a decoder handing over 7.1 PCM.
         var (decision, output) = CheckOutput(deviceName, layout.Channels, layout.Mask);
-        if (!decision.Use)
+        bool heights = HasHeights(layout.Mask) && output is { SpatialSoundOn: true };
+        if (!decision.Use && !heights)
         {
             return decision;
         }
@@ -77,8 +80,14 @@ internal static class SpatialBeds
             return new(false, $"{SpatialAudioNative.SpatialFormatName(output.SpatialFormat)} is on: DTS Sound Unbound's decoder renders it");
         }
 
-        return new(true, $"{decision.Reason}; playing the {name} {(layout.HasObjects ? "bed " : "")}as speakers in Spatial Sound", name);
+        string why = decision.Use ? decision.Reason : $"{output!.Name} has Spatial Sound on, and only objects keep the {name}'s heights";
+        return new(true, $"{why}; playing the {name} {(layout.HasObjects ? "bed " : "")}as speakers in Spatial Sound", name);
     }
+
+    /// <summary>Top channels in an FFmpeg channel mask (Ts, Tfl…Tbr, Tsl, Tsr).</summary>
+    private const ulong TopMask = 0x3F800UL | (1UL << 36) | (1UL << 37);
+
+    private static bool HasHeights(ulong mask) => (mask & TopMask) != 0;
 
     /// <summary>
     /// Whether the output has Spatial Sound on but would mix this layout down (true), with the
@@ -143,9 +152,14 @@ internal static class SpatialBeds
             : (new(true, $"{output.Name} would mix {name} down to stereo"), output);
     }
 
-    /// <summary>"5.1", "7.1", "2.0" from a channel count and whether the mask has an LFE.</summary>
-    public static string LayoutName(int channels, ulong mask) =>
-        (mask & 0x8) != 0 ? $"{channels - 1}.1" : $"{channels}.0";
+    /// <summary>"5.1", "7.1", "7.1.4", "2.0" from a channel count and its mask's LFE and top channels.</summary>
+    public static string LayoutName(int channels, ulong mask)
+    {
+        int lfe = (mask & 0x8) != 0 ? 1 : 0;
+        int tops = System.Numerics.BitOperations.PopCount(mask & TopMask);
+        int ear = channels - lfe - tops;
+        return tops > 0 ? $"{ear}.{lfe}.{tops}" : $"{ear}.{lfe}";
+    }
 
     private static Layout? Probe(IDemuxer demuxer, MediaTrack track)
     {
