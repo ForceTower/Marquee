@@ -1,4 +1,4 @@
-# Status (2026-12-10)
+# Status (2026-12-12)
 
 What has been proven so far, with the evidence for each entry: what was measured, on which kinds of
 file, what the user confirmed on the display or by ear, and what is still unchecked. `CLAUDE.md`
@@ -184,3 +184,25 @@ Engine work proven in the spike (details and tables in README.md):
     plays on at 1×. That holds for Marquee's source and Windows' MP4 source alike, with or without
     its own audio, and `MaxSupportedPlaybackRate` and the legacy `MediaPlayer.PlaybackRate`
     change nothing. The player says speed works with mpv.
+- **Opening files from Explorer** (2026-12-12): Marquee is under "Open with" for 13 video
+  extensions, a file path on the command line plays that file, and a later launch hands its file
+  to the copy already running. How it works is in `docs/player.md`.
+  - **Registration,** checked with `SHAssocEnumHandlers`, the list behind the "Open with" menu:
+    Marquee is a recommended handler for .mkv, .mp4, .m2ts and .ts after installing, and gone
+    after removal under Windows PowerShell 5.1, with the other apps' entries intact.
+  - **Checked in the app,** muted:
+    - A DV P8 WEB-DL and a DV P7 remux opened by their network paths were found as their Plex
+      items and played from those paths through Media Foundation: the Dolby Vision path (P7
+      converted to 8.1), and the remux's TrueHD Atmos as objects.
+    - A short clip in no library went to Media Foundation as Dolby Vision, under the name its
+      file name gives (a movie from a "Title (Year)" folder, an episode from SxxEyy), from a
+      relative path too, and the player closed at its end.
+    - Opened through the registered file type (`ShellExecuteEx` with the file type's class), in
+      the Debug build and the installed one.
+    - A later launch exits in 0.2–0.3 s. With the window minimized, it was restored and took
+      the foreground.
+    - Three launches at once: one file opened fully, then the last to arrive, and the one
+      overtaken before its turn was skipped. Before the wait was added, the three opens
+      overlapped.
+  - Not yet clicked in Explorer's own menu, and the display's Dolby Vision mode wasn't checked
+    for files opened this way.

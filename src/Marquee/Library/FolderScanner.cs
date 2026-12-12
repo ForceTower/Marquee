@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Marquee.Data;
 using Marquee.Playback;
 using Marquee.Playback.Demuxing;
@@ -91,14 +92,7 @@ internal static class FolderScanner
             if (!alreadyProbed.Contains(item.Id) && Demuxer.IsMatroska(file.FullName) && Probe(file.FullName) is { } probe)
             {
                 probes[item.Id] = probe.Details;
-                item = item with
-                {
-                    Resolution = probe.Resolution ?? item.Resolution,
-                    DurationMs = probe.DurationMs,
-                    VideoRange = probe.Range,
-                    Audio = probe.Audio,
-                    Versions = [version with { Width = probe.Width, Height = probe.Height, Resolution = probe.Resolution ?? version.Resolution, DurationMs = probe.DurationMs, VideoCodec = probe.VideoCodec, AudioCodec = probe.AudioCodec, AudioChannels = probe.AudioChannels }],
-                };
+                item = Probed(item, version, probe);
             }
 
             items[item.Id] = item;
@@ -122,6 +116,51 @@ internal static class FolderScanner
 
         return new Result(items.Values.ToList(), probes);
     }
+
+    /// <summary>
+    /// A file outside the library as an item the player can take: named from its file name (or a
+    /// "Title (Year)" folder), with the id a scan would give it, and probed like a scanned file so
+    /// its tracks are known. It isn't saved.
+    /// </summary>
+    public static MediaItem Describe(string path)
+    {
+        var file = new FileInfo(path);
+        var parsed = FileNameParser.Parse(file.Name);
+        var version = new MediaVersion(file.FullName, file.FullName, file.Length, file.Extension.TrimStart('.').ToLowerInvariant(),
+            null, null, null, parsed.Resolution, null, null, null, null);
+        var item = new MediaItem { Id = Id("f", file.FullName.ToLowerInvariant()), Resolution = parsed.Resolution, Versions = [version] };
+        if (parsed.Season is { } season && parsed.Episode is { } episode)
+        {
+            item = item with
+            {
+                Kind = ItemKind.Episode, ShowTitle = parsed.Title.Length > 0 ? parsed.Title : null, SeasonNumber = season, Number = episode,
+                Title = parsed.EpisodeTitle ?? $"Episode {episode}",
+            };
+        }
+        else
+        {
+            var fromFolder = file.Directory is { } folder ? FileNameParser.ParseFolder(folder.Name) : null;
+            string title = fromFolder?.Title ?? parsed.Title;
+            item = item with
+            {
+                Kind = ItemKind.Movie, Title = title.Length > 0 ? title : Path.GetFileNameWithoutExtension(file.Name),
+                Year = fromFolder?.Year ?? parsed.Year,
+            };
+        }
+
+        return Demuxer.IsMatroska(file.FullName) && Probe(file.FullName) is { } probe
+            ? Probed(item, version, probe) with { DetailsJson = JsonSerializer.Serialize(probe.Details, LibraryDatabase.Json) }
+            : item;
+    }
+
+    private static MediaItem Probed(MediaItem item, MediaVersion version, ProbeResult probe) => item with
+    {
+        Resolution = probe.Resolution ?? item.Resolution,
+        DurationMs = probe.DurationMs,
+        VideoRange = probe.Range,
+        Audio = probe.Audio,
+        Versions = [version with { Width = probe.Width, Height = probe.Height, Resolution = probe.Resolution ?? version.Resolution, DurationMs = probe.DurationMs, VideoCodec = probe.VideoCodec, AudioCodec = probe.AudioCodec, AudioChannels = probe.AudioChannels }],
+    };
 
     private sealed record ProbeResult(ItemDetails Details, string? Range, string? Audio, string? Resolution, int? Width, int? Height, long? DurationMs, string? VideoCodec, string? AudioCodec, int? AudioChannels);
 

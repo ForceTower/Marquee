@@ -55,6 +55,11 @@ public partial class App : Application
             Environment.Exit(Player.NvidiaOverlay.DisableHook());
         }
 
+        if (!SingleInstance.Claim(Environment.GetCommandLineArgs().Skip(1).ToArray()))
+        {
+            Environment.Exit(0);
+        }
+
         Log.Info($"Marquee {Plex.PlexClientIdentity.Version} starting");
         try
         {
@@ -65,9 +70,18 @@ public partial class App : Application
             Player.DisplayMatcher.RestoreLeftovers();
             Theme.ApplyAccent(Services.Settings.Current.Accent);
 
-            _window = new MainWindow();
-            _window.Closed += (_, _) => Log.Guard("Closing", Player.PlayerView.CloseForExit);
-            _window.Activate();
+            var window = _window = new MainWindow();
+            window.Closed += (_, _) =>
+            {
+                SingleInstance.Release();
+                Log.Guard("Closing", Player.PlayerView.CloseForExit);
+            };
+            window.Activate();
+            SingleInstance.Listen(WinRT.Interop.WindowNative.GetWindowHandle(window), (arguments, directory) =>
+            {
+                Log.Info($"A later launch passed on its command line: {string.Join(' ', arguments)}");
+                window.DispatcherQueue.TryEnqueue(() => Log.Guard("Later launch", () => window.RunArguments(arguments, directory)));
+            });
         }
         catch (Exception ex)
         {

@@ -43,7 +43,7 @@ Infuse-level quality on Windows:
 - Parked for later: volume stabilization / night mode (mpv audio filters; the Dolby decoder's RF
   mode for Media Foundation, through `DolbyDecoderSettings`).
 
-## Status (2026-12-10)
+## Status (2026-12-12)
 
 The real app (`src/Marquee`) exists: Plex PIN sign-in and sync, local folders with TMDB matching, a
 SQLite library, the Home / Movies / TV / detail / Sources / Settings screens, and the player on both
@@ -76,6 +76,8 @@ and what the user confirmed on the display or by ear.
 - DTS:X as 7.1.4 through Spatial Sound, beside either engine's video (2026-12-10).
 - Playback speed for the audio Marquee plays itself, with its pitch kept (2026-12-10). Media
   Foundation ignores the speed, so it works with mpv only.
+- Opening files from Explorer (2026-12-12): Marquee is under "Open with" for video files, and a
+  later launch hands its file to the copy already running. Not yet clicked in Explorer's menu.
 
 Next: nothing is queued. Still open: dual-layer Dolby Vision from a real disc's M2TS, and night
 mode (parked).
@@ -86,7 +88,7 @@ Each subsystem's design, reasons and limits are in `docs/`, kept out of this fil
 short. Read the matching one before changing that area:
 
 - `docs/player.md`: the fallback to mpv, skip and up-next prompts, track choices kept per show,
-  chapters, display matching, the mini player.
+  chapters, display matching, the mini player, opening files from Explorer.
 - `docs/demuxing.md`: Marquee's MKV and libavformat readers, `DemuxerMediaSource`, Dolby Vision
   signalling, profile 7 → 8.1, dual-layer M2TS, chapters.
 - `docs/audio-decoding.md`: audio in the Media Foundation engine: passthrough, Windows' Dolby
@@ -133,6 +135,10 @@ short. Read the matching one before changing that area:
     skip-intro/credits from markers and counts down to the next episode.
   - When Media Foundation can't open or play a file, mpv carries on from the same point with the
     same tracks (`PlayerView.FallBackToMpvAsync`; Settings → Fall back to mpv, on by default).
+  - A file path on the command line plays that file, which is how Explorer's "Open with" starts
+    Marquee (`PlayerLauncher.PlayFile`): as its library item if the library has the file, else
+    on its own. Only one copy runs; a later launch hands its command line to it
+    (`Shell/SingleInstance`).
   - The rest is in `docs/player.md` and, for the seek-bar card, `docs/previews.md`.
 - **Controls over mpv:** XAML can't draw over mpv's child HWND, so the controls live in
   `Player/OverlayWindow`: a borderless, owned, non-activating top-level window kept over the video,
@@ -173,7 +179,7 @@ short. Read the matching one before changing that area:
 
 ```
 src/Marquee/              The app (WinUI 3)
-  Shell/                  MainWindow, theme accent, formatting, log
+  Shell/                  MainWindow, single instance, theme accent, formatting, log
   Pages/                  Home, Library, movie/show detail, Sources, Settings, match dialog
   Controls/               Poster/episode cards (hover lift + glow), episode row, SettingsCard
   Player/                 Planner, engines, PlayerView, PlayerControls, overlay window, cursor blocker,
@@ -204,7 +210,8 @@ native/truehd-ffi/        Rust C ABI over the truehd crate (TrueHD Atmos)
 native/dovi-ffi/          Rust C ABI over the dolby_vision crate (DV RPU conversion)
 docs/                     Subsystem reference and the test evidence (see Reference docs above)
 tools/                    fetch-libmpv.ps1, fetch-ffmpeg.ps1, build-native.ps1, build-libass.ps1,
-                          make-icon.ps1, install.ps1, uninstall.ps1, new-signing-cert.ps1
+                          make-icon.ps1, install.ps1, uninstall.ps1, register-file-types.ps1,
+                          new-signing-cert.ps1
 lib/                      libmpv-2.dll, ffmpeg/, truehd/, dovi/, libass/ (gitignored, fetched or built)
 mise.toml                 .NET SDK, Rust toolchain and libass build tool pins
 ```
@@ -227,15 +234,18 @@ spike/EngineSpike/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64/EngineSpike.
 ```
 
 - App test flags: `--page home|movies|shows|sources|settings`, `--open "title"` (detail page of
-  the best search match), `--play "title"` (resumes it, or a show's next episode), `--mute`.
-  Before `--play`: `--audio N` and `--subtitle N` start with that audio or subtitle ordinal
-  whatever the preferences say, `--speed X` plays at that speed, and `--start SECONDS` starts
-  there and stops progress reporting, so a test run doesn't move the resume point in the library
-  or on Plex.
+  the best search match), `--play "title"` (resumes it, or a show's next episode), `--mute`, and
+  a bare path, which plays that file. Before `--play` or a path: `--audio N` and `--subtitle N`
+  start with that audio or subtitle ordinal whatever the preferences say, `--speed X` plays at
+  that speed, and `--start SECONDS` starts there and stops progress reporting, so a test run
+  doesn't move the resume point in the library or on Plex.
 - Unattended app runs: closing the main window (`Process.CloseMainWindow()`) closes the player
   properly, and Spatial Sound playback logs a summary as it stops (`Spatial Sound stopped: … sync,
   resyncs, underruns`). Keys sent with `SendKeys` after `SetForegroundWindow` are often lost:
   Windows refuses the focus change to a background process.
+- A second launch of the same exe hands its arguments to the running copy and exits, so flags
+  like `--mute` and `--speed` that only apply at startup need a fresh start. The installed app
+  and a Debug build don't see each other.
 - Seeing the app without clicking: `PrintWindow(hwnd, …, PW_RENDERFULLCONTENT)` captures the main
   window from a **DPI-aware** process (a DPI-unaware one gets a virtualized, cropped rect). It
   doesn't include the mpv overlay window; capture the screen region for that.

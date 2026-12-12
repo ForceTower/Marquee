@@ -140,22 +140,61 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
 
     // ---- entry point ----
 
-    public static async Task PlayAsync(MediaItem item, bool resume, EngineMode? engine)
+    /// <summary>The start in flight. Done once it has opened its file, failed, or lost its player to <see cref="Close"/>.</summary>
+    private static TaskCompletionSource? s_start;
+
+    /// <summary>
+    /// Completes when no start is in flight. An engine opens one file at a time, so a file opened
+    /// from Explorer while another is still opening waits for this rather than overlap it.
+    /// </summary>
+    public static Task Idle => s_start?.Task ?? Task.CompletedTask;
+
+    /// <param name="opened">See <see cref="PlaybackPlanner.PlanAsync"/>.</param>
+    public static async Task PlayAsync(MediaItem item, bool resume, EngineMode? engine, (MediaVersion Version, string Path)? opened = null)
     {
-        PlaybackPlan plan;
+        // Run continuations asynchronously: a waiter starts the next file, which mustn't happen inside Close.
+        var start = s_start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
-            plan = await PlaybackPlanner.PlanAsync(item, resume, engine);
-        }
-        catch (Exception ex)
-        {
-            Log.Error($"Can't play {item.Id}", ex);
-            App.Window.ShowToast(ex.Message, InfoBarSeverity.Error);
-            return;
-        }
+            PlaybackPlan plan;
+            try
+            {
+                plan = await PlaybackPlanner.PlanAsync(item, resume, engine, opened: opened);
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"Can't play {item.Id}", ex);
+                ShowError(ex.Message);
+                return;
+            }
 
-        s_instance ??= new PlayerView();
-        await s_instance.StartAsync(plan);
+            s_instance ??= new PlayerView();
+
+            // A file opened from Explorer can arrive while something else plays.
+            if (s_instance is { _open: true, _engine: { } playing })
+            {
+                s_instance.ReportProgress(playing.Position, playing.Duration, force: true, "stopped");
+            }
+
+            await s_instance.StartAsync(plan);
+        }
+        finally
+        {
+            start.TrySetResult();
+        }
+    }
+
+    /// <summary>An error from outside the player: in the player while it's open (a toast can't show over mpv's video), else as a toast.</summary>
+    public static void ShowError(string message)
+    {
+        if (s_instance is { _open: true } player)
+        {
+            player.ShowMessage(message);
+        }
+        else
+        {
+            App.Window.ShowToast(message, InfoBarSeverity.Error);
+        }
     }
 
     private async Task StartAsync(PlaybackPlan plan)
@@ -1488,6 +1527,7 @@ public sealed partial class PlayerView : UserControl, IPlayerActions
         }
 
         _open = false;
+        s_start?.TrySetResult();
         Log.Info($"Player closed at {_engine?.Position}");
         if (_engine is { } engine)
         {

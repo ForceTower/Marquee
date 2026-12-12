@@ -100,3 +100,39 @@ title bar, rounded corners and is always on top; it opens bottom-right or where 
 - The controls (`MiniChrome`) show only while the pointer is over it. A double-click returns to
   the full player.
 - `CompactOverlayPresenter` isn't used: it always keeps a title bar.
+
+## Opening files from Explorer
+
+Marquee is under "Open with" for video files, and in Settings → Apps → Default apps. It never
+makes itself the default.
+
+- **Registration:** `tools/register-file-types.ps1`, per user, run by `install.ps1` and undone
+  by `uninstall.ps1`. `-Exe` registers another build.
+  - A file type per extension (`Marquee.mkv`, …) named in the extension's `OpenWithProgids`,
+    `Applications\Marquee.exe` with its `SupportedTypes`, and `RegisteredApplications` pointing
+    at `Software\Marquee\Capabilities`.
+  - Removal reads the extensions back from `Capabilities\FileAssociations`, so a type a later
+    version drops still goes, and leaves other apps' entries alone.
+  - Uninstalling runs it under Windows PowerShell 5.1, so the script is ASCII without
+    PowerShell 7 syntax.
+- **The file:** the command is `"Marquee.exe" "%1"`, and a bare argument is a file to play
+  (`MainWindow.RunArguments` → `PlayerLauncher.PlayFile`).
+  - A file the library has plays as its item: resume point, markers, track choices, progress to
+    Plex. It's found by file name and size (`LibraryDatabase.FindByFile`), since Plex knows the
+    file by the server's path. It's read from the path it was opened at, so a Plex item's file
+    doesn't need its server.
+  - Any other file plays on its own (`FolderScanner.Describe`): named from the file name or a
+    "Title (Year)" folder and, for MKV, probed so the planner can route it (Dolby Vision goes to
+    Media Foundation). Nothing is kept about it, so it has no resume point.
+- **One running copy** (`Shell/SingleInstance`): a later launch hands its command line and
+  working directory to the copy already running, over a named pipe, and exits.
+  - The mutex and pipe are named after the executable's path, so the installed app and a
+    development build each keep to their own copy.
+  - The later launch raises the running copy's window itself. Windows gives the foreground to a
+    process the user has just started, and refuses one that has been in the background.
+  - A running copy that doesn't answer within 10 s leaves the launch to start as usual.
+- **Several files at once:** Explorer starts Marquee once per selected file. An engine opens one
+  file at a time (three overlapping opens left three readers open in Media Foundation), so each
+  file waits for the start in flight (`PlayerView.Idle`) and only the latest plays.
+  - Closing the player ends that wait, and it gives up after 10 s: mpv's open never completes
+    once the player has closed under it.

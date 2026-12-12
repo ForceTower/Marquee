@@ -98,46 +98,70 @@ public sealed partial class MainWindow : Window
             if (ContentFrame.Content is null)
             {
                 Navigate("home");
-                RunStartupArguments(Environment.GetCommandLineArgs().Skip(1).ToArray());
+                RunArguments(Environment.GetCommandLineArgs().Skip(1).ToArray(), Environment.CurrentDirectory);
             }
         };
     }
 
     /// <summary>
-    /// <c>--page home|movies|shows|sources|settings</c>, <c>--open "title"</c> (detail page of the
-    /// best search match) and <c>--play "title"</c> (resumes it). Before <c>--play</c>:
-    /// <c>--audio N</c> and <c>--subtitle N</c> start with that audio or subtitle ordinal whatever
-    /// the preferences say, <c>--speed X</c> plays at that speed, and <c>--start SECONDS</c> starts
-    /// there and leaves watch progress alone. For testing without clicking.
+    /// A command line: this launch's, or a later launch's that <see cref="SingleInstance"/> passed
+    /// on. A bare argument is a file to play, which is what Explorer's "Open with" gives. The rest
+    /// is for testing without clicking: <c>--page home|movies|shows|sources|settings</c>,
+    /// <c>--open "title"</c> (detail page of the best search match) and <c>--play "title"</c>
+    /// (resumes it). Before <c>--play</c> or a file: <c>--audio N</c> and <c>--subtitle N</c> start
+    /// with that audio or subtitle ordinal whatever the preferences say, <c>--speed X</c> plays at
+    /// that speed, and <c>--start SECONDS</c> starts there and leaves watch progress alone.
     /// </summary>
-    private void RunStartupArguments(string[] args)
+    /// <param name="directory">What a relative file path is relative to.</param>
+    public void RunArguments(string[] args, string directory)
     {
-        Player.PlayerView.StartMuted = args.Contains("--mute");
-        args = args.Where(a => a != "--mute").ToArray();
-        for (int i = 0; i + 1 < args.Length; i += 2)
+        if (args.Contains("--mute"))
         {
-            switch (args[i])
+            Player.PlayerView.StartMuted = true;
+        }
+
+        for (int i = 0; i < args.Length; i++)
+        {
+            string name = args[i];
+            if (name == "--mute")
+            {
+                continue;
+            }
+
+            if (!name.StartsWith("--", StringComparison.Ordinal))
+            {
+                Player.PlayerLauncher.PlayFile(name, directory);
+                continue;
+            }
+
+            if (++i == args.Length)
+            {
+                break;
+            }
+
+            string value = args[i];
+            switch (name)
             {
                 case "--page":
-                    Navigate(args[i + 1]);
+                    Navigate(value);
                     break;
-                case "--audio" when int.TryParse(args[i + 1], out int audio):
+                case "--audio" when int.TryParse(value, out int audio):
                     Player.PlaybackPlanner.StartAudio = audio;
                     break;
-                case "--subtitle" when int.TryParse(args[i + 1], out int subtitle):
+                case "--subtitle" when int.TryParse(value, out int subtitle):
                     Player.PlaybackPlanner.StartSubtitle = subtitle;
                     break;
-                case "--speed" when double.TryParse(args[i + 1], System.Globalization.CultureInfo.InvariantCulture, out double speed):
+                case "--speed" when double.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out double speed):
                     Player.PlayerView.StartSpeed = speed;
                     break;
-                case "--start" when double.TryParse(args[i + 1], System.Globalization.CultureInfo.InvariantCulture, out double seconds):
+                case "--start" when double.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out double seconds):
                     Player.PlaybackPlanner.StartAt = TimeSpan.FromSeconds(seconds);
                     Player.PlayerView.ReportsProgress = false;
                     break;
-                case "--open" when App.Services.Db.Search(args[i + 1], 1).FirstOrDefault() is { } item:
+                case "--open" when App.Services.Db.Search(value, 1).FirstOrDefault() is { } item:
                     OpenItem(item);
                     break;
-                case "--play" when App.Services.Db.Search(args[i + 1], 1).FirstOrDefault() is { } item:
+                case "--play" when App.Services.Db.Search(value, 1).FirstOrDefault() is { } item:
                     var playable = item.Kind == ItemKind.Show
                         ? App.Services.Db.GetEpisodes(item.Id).FirstOrDefault(e => e.InProgress) ?? App.Services.Db.GetEpisodes(item.Id).FirstOrDefault(e => !e.IsWatched)
                         : item;

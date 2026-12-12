@@ -29,17 +29,21 @@ internal static class PlaybackPlanner
     /// <summary>The <c>--start SECONDS</c> test flag: where the next plan starts, whatever the resume point.</summary>
     public static TimeSpan? StartAt { get; set; }
 
-    public static async Task<PlaybackPlan> PlanAsync(MediaItem item, bool resume, EngineMode? engine, TimeSpan? start = null)
+    /// <param name="opened">
+    /// A file opened from Explorer that turned out to be this item's: the version it is and the path
+    /// it was opened at. It plays from that path, so a Plex item's file doesn't need its server.
+    /// </param>
+    public static async Task<PlaybackPlan> PlanAsync(MediaItem item, bool resume, EngineMode? engine, TimeSpan? start = null, (MediaVersion Version, string Path)? opened = null)
     {
         var settings = App.Services.Settings.Current;
         var prefs = TrackPreferences.Load(item.Id);
-        var version = prefs.PickVersion(item) ?? throw new InvalidOperationException("This item has no playable file.");
+        var version = opened?.Version ?? prefs.PickVersion(item) ?? throw new InvalidOperationException("This item has no playable file.");
         var details = await DetailsLoader.LoadAsync(item);
         var streams = details?.Versions.FirstOrDefault(v => v.Location == version.Location)?.Streams ?? [];
 
-        string location = version.Location.StartsWith("plex:", StringComparison.Ordinal)
+        string location = opened?.Path ?? (version.Location.StartsWith("plex:", StringComparison.Ordinal)
             ? App.Services.Plex.ResolveMedia(version.Location) ?? throw new InvalidOperationException("The Plex server for this item is offline.")
-            : version.Location;
+            : version.Location);
         if (!MediaFile.IsUrl(location) && !File.Exists(location))
         {
             throw new FileNotFoundException($"{Path.GetFileName(location)} isn't reachable. Is the drive or share connected?");
@@ -58,7 +62,7 @@ internal static class PlaybackPlanner
 
         var externals = new List<(string, string?, string)>();
         int embeddedSubtitles = streams.Count(s => s.Kind == StreamKind.Subtitle && s.Ordinal >= 0);
-        if (PlexService.ParseRef(version.Location) is var (serverId, _) && App.Services.Plex.Server(serverId) is { } server)
+        if (PlexService.ParseRef(version.Location) is var (serverId, _) && App.Services.Plex.Server(serverId) is { Server.Online: true } server)
         {
             foreach (var external in streams.Where(s => s.Kind == StreamKind.Subtitle && s.ExternalKey is not null))
             {

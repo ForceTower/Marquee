@@ -428,6 +428,22 @@ public sealed class LibraryDatabase
             ("$prefix", text + "%"), ("$n", limit));
     }
 
+    /// <summary>
+    /// The movies and episodes that have a file of that name and size. A file opened from Explorer
+    /// finds its item this way: Plex knows the file by the server's path to it, and the same folder
+    /// can be reached under several names, so paths don't compare.
+    /// </summary>
+    public List<MediaItem> FindByFile(string fileName, long size)
+    {
+        using var c = Open();
+        return Query(c, $"SELECT {ItemColumns} FROM items i {EnabledJoin} WHERE i.versions LIKE $q", ReadItem, ("$q", $"%\"size\":{size}%"))
+            .Where(i => i.Versions.Any(v => IsFile(v, fileName, size)))
+            .ToList();
+    }
+
+    public static bool IsFile(MediaVersion version, string fileName, long size) =>
+        version.Size == size && string.Equals(System.IO.Path.GetFileName(version.File), fileName, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The episode after <paramref name="episode"/> in the same show, if it's in the library.</summary>
     public MediaItem? GetNextEpisode(MediaItem episode)
     {

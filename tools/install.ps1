@@ -1,7 +1,8 @@
 # Builds a Release of Marquee, signs it and installs it for the current user: the app in
-# %LOCALAPPDATA%\Programs\Marquee, a Start menu shortcut and an entry in Settings > Apps that
-# uninstalls it. No administrator rights needed. Your library and settings live separately in
-# %LOCALAPPDATA%\Marquee and are untouched by installing, updating or uninstalling.
+# %LOCALAPPDATA%\Programs\Marquee, a Start menu shortcut, "Open with" for video files
+# (register-file-types.ps1) and an entry in Settings > Apps that uninstalls it. No administrator
+# rights needed. Your library and settings live separately in %LOCALAPPDATA%\Marquee and are
+# untouched by installing, updating or uninstalling.
 #
 # Signs Marquee's own binaries with the certificate from tools/new-signing-cert.ps1 when there is one
 # (third-party libmpv/FFmpeg and Microsoft's runtime are left as they are). Run again to update.
@@ -56,9 +57,10 @@ if ($running) {
 Write-Host "Installing to $dest..."
 robocopy $publish $dest /MIR /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE)" }
-Copy-Item (Join-Path $PSScriptRoot 'uninstall.ps1') $dest -Force
+Copy-Item (Join-Path $PSScriptRoot 'uninstall.ps1'), (Join-Path $PSScriptRoot 'register-file-types.ps1') $dest -Force
 
 $exe = Join-Path $dest 'Marquee.exe'
+& (Join-Path $PSScriptRoot 'register-file-types.ps1') -Exe $exe
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Marquee.lnk'
 $shell = New-Object -ComObject WScript.Shell
 $link = $shell.CreateShortcut($shortcut)
